@@ -1,0 +1,149 @@
+# mcp-server-cr-academic
+
+An [MCP](https://modelcontextprotocol.io) server that searches Costa Rican academic repositories (theses, articles, and reports harvested over OAI-PMH) and formats citations. It runs over stdio, so it works with opencode, Claude Desktop, Claude Code, Cursor, VS Code, and other MCP clients.
+
+## Tools
+
+### `search_academic_publications`
+
+Searches harvested records. Every word in `query` must appear in the title, creators, abstract, or subjects. Matching ignores case and accents. Results are sorted newest first.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `query` | string, required | Free-text search. |
+| `institutions` | string[] | Repository codes, for example `["CONARE", "UNED"]`. Defaults to all verified repositories. |
+| `date_from` | integer | Earliest publication year, inclusive. |
+| `date_to` | integer | Latest publication year, inclusive. |
+| `max_results` | integer, 1–20 | Defaults to 10. |
+
+The response includes `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, or failed with an error.
+
+### `format_citation`
+
+Formats a citation for a record returned by a previous search. The record is looked up by handle in the cached results, so run a search first.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `handle` | string, required | For example `1234/5` or `https://hdl.handle.net/1234/5`. |
+| `style` | `APA7`, `BibTeX`, or `IEEE` | Defaults to `APA7`. |
+| `institution` | string | Repository code to search in. Defaults to all verified repositories. |
+
+## Repositories
+
+| Code | Institution | Status |
+| --- | --- | --- |
+| `CONARE` | Consejo Nacional de Rectores | Searchable |
+| `UNED` | Universidad Estatal a Distancia | Searchable |
+| `BCCR` | Banco Central de Costa Rica | Configured, not yet verified |
+| `UCR`, `UNA`, `TEC` | Universidad de Costa Rica, Universidad Nacional, Instituto Tecnológico | Not yet configured |
+
+Searches cover the first 5,000 records each repository returns during harvest, in the repository's own order. Repositories with more records are marked `truncated` in `sources`, and records beyond that limit are not searched.
+
+## Configuration
+
+Set these environment variables in your client's `env` or `environment` block. All are optional.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CACHE_TTL` | `86400` | Seconds to keep harvested records in memory. |
+| `MAX_HARVEST_PAGES` | `50` | Maximum OAI-PMH pages per repository per harvest. |
+| `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.2.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
+
+The first search against a repository can take several seconds while it harvests. Later searches use the cache until `CACHE_TTL` expires.
+
+## Client setup
+
+Every snippet launches the package with `npx -y`, so nothing needs to be installed in advance. Requires Node.js 18 or newer.
+
+### opencode
+
+Add to `opencode.json` in your project, or to `~/.config/opencode/opencode.json` for all projects:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "cr-academic": {
+      "type": "local",
+      "command": ["npx", "-y", "mcp-server-cr-academic"],
+      "enabled": true,
+      "timeout": 120000
+    }
+  }
+}
+```
+
+The `timeout` is raised because the first search against a repository can take longer than opencode's 30-second default.
+
+### Claude Desktop
+
+Add to `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "cr-academic": {
+      "command": "npx",
+      "args": ["-y", "mcp-server-cr-academic"]
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add --transport stdio cr-academic -- npx -y mcp-server-cr-academic
+```
+
+### Cursor
+
+Add to `.cursor/mcp.json` in your project, or to `~/.cursor/mcp.json` for all projects:
+
+```json
+{
+  "mcpServers": {
+    "cr-academic": {
+      "command": "npx",
+      "args": ["-y", "mcp-server-cr-academic"]
+    }
+  }
+}
+```
+
+### VS Code
+
+Add to `.vscode/mcp.json` in your workspace. VS Code uses `servers` as the top-level key, not `mcpServers`:
+
+```json
+{
+  "servers": {
+    "cr-academic": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "mcp-server-cr-academic"]
+    }
+  }
+}
+```
+
+## Development
+
+```bash
+npm install
+npm run build      # compile src/ to dist/
+npm test           # run the test suite
+npm run inspect    # open MCP Inspector against dist/index.js
+```
+
+The entry point is `src/index.ts`, which connects the stdio transport. Tool definitions live in `src/server.ts`. Logs go to stderr only, because stdout carries the protocol.
+
+## Known limitations
+
+- Harvested records are kept in memory. A restart clears the cache, so `format_citation` needs a search first.
+- Name formatting is simple. Creators with several given names or particles (for example "d.") may get awkward initials in citations.
+- Only repositories marked as verified are searched by default.
+
+## License
+
+[MIT](LICENSE)
