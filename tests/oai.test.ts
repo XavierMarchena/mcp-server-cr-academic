@@ -1,0 +1,61 @@
+import { describe, it, expect } from "vitest";
+import { norm, parseRecord, makeRecord } from "../src/oai.js";
+
+describe("norm", () => {
+  it("lowercases and strips accents", () => {
+    expect(norm("Café")).toBe("cafe");
+    expect(norm("ÁÉÍÓÚ")).toBe("aeiou");
+  });
+  it("strips non-ascii", () => {
+    expect(norm("hello world")).toBe("hello world");
+  });
+});
+
+describe("parseRecord", () => {
+  it("returns null for deleted", () => {
+    const el = { header: { "@_status": "deleted" } };
+    expect(parseRecord(el, "CONARE")).toBeNull();
+  });
+  it("returns null without metadata", () => {
+    const el = { header: { identifier: "oai:x" } };
+    expect(parseRecord(el, "CONARE")).toBeNull();
+  });
+  it("parses a basic record", () => {
+    const el = {
+      header: { identifier: "oai:repo:1" },
+      metadata: {
+        "oai_dc:dc": {
+          "dc:title": "Test Title",
+          "dc:creator": ["Alice", "Bob"],
+          "dc:date": "2026-03-01",
+          "dc:description": "An abstract",
+          "dc:subject": "subject1",
+          "dc:identifier": "https://hdl.handle.net/1234/5",
+        },
+      },
+    };
+    const r = parseRecord(el, "CONARE");
+    expect(r).not.toBeNull();
+    expect(r!.title).toBe("Test Title");
+    expect(r!.creators).toEqual(["Alice", "Bob"]);
+    expect(r!.year).toBe(2026);
+    expect(r!.handle).toBe("1234/5");
+    expect(r!.abstract).toBe("An abstract");
+  });
+});
+
+describe("makeRecord", () => {
+  it("landing_url from handle", () => {
+    const r = makeRecord({ repo: "X", oai_id: "id", handle: "1234/5", title: "t", creators: [], date: null, year: null, abstract: "", subjects: [], rights: null, language: null, urls: [] });
+    expect(r.landing_url).toBe("https://hdl.handle.net/1234/5");
+  });
+  it("landing_url falls back to urls[0]", () => {
+    const r = makeRecord({ repo: "X", oai_id: "id", handle: null, title: "t", creators: [], date: null, year: null, abstract: "", subjects: [], rights: null, language: null, urls: ["http://example.com"] });
+    expect(r.landing_url).toBe("http://example.com");
+  });
+  it("search_text joins fields", () => {
+    const r = makeRecord({ repo: "X", oai_id: "id", handle: null, title: "Title", creators: ["C"], date: null, year: null, abstract: "abs", subjects: ["s"], rights: null, language: null, urls: [] });
+    expect(r.search_text()).toContain("Title");
+    expect(r.search_text()).toContain("C");
+  });
+});
