@@ -16,7 +16,7 @@ Searches harvested records. Every word in `query` must appear in the title, crea
 | `date_to` | integer | Latest publication year, inclusive. |
 | `max_results` | integer, 1–20 | Defaults to 10. |
 
-The response includes `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, or failed with an error.
+Matching uses the words that remain after dropping common Spanish and English stopwords, and document-type words such as "tesis" or "artículo". For example, "La tesis de Paola Aguero con el acta de los nublados" searches for `paola`, `aguero`, `acta`, and `nublados`. Every remaining word must match. The response includes `terms`, which lists the words used, and `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, or failed with an error.
 
 ### `format_citation`
 
@@ -40,7 +40,7 @@ Formats a citation for a record returned by a previous search. The record is loo
 
 Each search harvests every record a repository exposes, up to `MAX_HARVEST_PAGES` pages of 100 records. The default covers about 30,000 records per repository. Repositories that reach the limit are marked `truncated` in `sources`.
 
-The first search after startup, or after the cache expires, harvests every repository in parallel. It can take a couple of minutes. Later searches use the cache.
+The server starts harvesting every repository as soon as it launches, so the first search usually finds the cache ready. Harvests run in parallel, and REST-based repositories fetch pages in batches. A cold harvest can still take a minute or two. Later searches use the cache until `CACHE_TTL` expires.
 
 ## Configuration
 
@@ -136,6 +136,7 @@ Add to `.vscode/mcp.json` in your workspace. VS Code uses `servers` as the top-l
 npm install
 npm run build      # compile src/ to dist/
 npm test           # run the test suite
+npm run bench      # run performance benchmarks (offline, uses fixed fixtures)
 npm run inspect    # open MCP Inspector against dist/index.js
 ```
 
