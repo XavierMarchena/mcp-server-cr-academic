@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { REPOSITORIES, CACHE_TTL_SECONDS, type Repository } from "./config.js";
 import { OAIClient, HarvestCache, norm, type Record as Rec } from "./oai.js";
+import { DSpaceClient } from "./dspace.js";
 import { STYLES, format_citation } from "./citations.js";
 
 export const SERVER_VERSION = "0.2.0";
@@ -22,23 +23,29 @@ function normalizeHandle(handle: string): string {
 export function createServer(): McpServer {
   const mcp = new McpServer({ name: "mcp-server-cr-academic", version: SERVER_VERSION });
   const oai = new OAIClient();
-  const cache = new HarvestCache(oai, CACHE_TTL_SECONDS);
+  const dspace = new DSpaceClient();
+  const cache = new HarvestCache(
+    repo => (repo.harvest === "dspace" ? dspace.listItems(repo) : oai.listRecords(repo)),
+    CACHE_TTL_SECONDS,
+  );
 
   async function collect(repos: Repository[]) {
     const records: Rec[] = [];
     const sources: Record<string, { status: string; records_scanned: number }> = {};
-    for (const repo of repos) {
-      if (!repo.verified || !repo.oai_base) {
-        sources[repo.code] = { status: "not_configured", records_scanned: 0 };
-        continue;
+    const outcomes = await Promise.all(repos.map(async repo => {
+      if (!repo.verified || !repo.base) {
+        return { repo, status: "not_configured", records: [] as Rec[], records_scanned: 0 };
       }
       try {
         const h = await cache.get(repo);
-        sources[repo.code] = { status: h.truncated ? "truncated" : "ok", records_scanned: h.records.length };
-        records.push(...h.records);
+        return { repo, status: h.truncated ? "truncated" : "ok", records: h.records, records_scanned: h.records.length };
       } catch (e: any) {
-        sources[repo.code] = { status: `error: ${e.message}`, records_scanned: 0 };
+        return { repo, status: `error: ${e.message}`, records: [] as Rec[], records_scanned: 0 };
       }
+    }));
+    for (const o of outcomes) {
+      sources[o.repo.code] = { status: o.status, records_scanned: o.records_scanned };
+      records.push(...o.records);
     }
     return { records, sources };
   }

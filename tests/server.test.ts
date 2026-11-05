@@ -59,12 +59,12 @@ describe("server tools", () => {
     const client = await connect();
     const result = await client.callTool({
       name: "search_academic_publications",
-      arguments: { query: "prueba", institutions: ["UNED"] },
+      arguments: { query: "prueba", institutions: ["CONARE"] },
     });
     const payload = JSON.parse(text(result));
     expect(payload.total_matches).toBe(1);
     expect(payload.results[0].handle).toBe("1234/5");
-    expect(payload.sources.UNED.status).toBe("ok");
+    expect(payload.sources.CONARE.status).toBe("ok");
   });
 
   it("reports OAI-PMH errors in the sources status", async () => {
@@ -72,11 +72,11 @@ describe("server tools", () => {
     const client = await connect();
     const result = await client.callTool({
       name: "search_academic_publications",
-      arguments: { query: "prueba", institutions: ["UNED"] },
+      arguments: { query: "prueba", institutions: ["CONARE"] },
     });
     const payload = JSON.parse(text(result));
     expect(payload.total_matches).toBe(0);
-    expect(payload.sources.UNED.status).toBe("error: OAI-PMH error badArgument: Unsupported metadata format");
+    expect(payload.sources.CONARE.status).toBe("error: OAI-PMH error badArgument: Unsupported metadata format");
   });
 
   it("formats a citation for a record found in the cached search", async () => {
@@ -84,7 +84,7 @@ describe("server tools", () => {
     const client = await connect();
     await client.callTool({
       name: "search_academic_publications",
-      arguments: { query: "prueba", institutions: ["UNED"] },
+      arguments: { query: "prueba", institutions: ["CONARE"] },
     });
     const result = await client.callTool({
       name: "format_citation",
@@ -92,7 +92,7 @@ describe("server tools", () => {
     });
     expect(result.isError).toBeFalsy();
     expect(text(result)).toBe(
-      "Pérez, A. (2024). *Estudio de prueba*. Universidad Estatal a Distancia. https://hdl.handle.net/1234/5"
+      "Pérez, A. (2024). *Estudio de prueba*. Consejo Nacional de Rectores. https://hdl.handle.net/1234/5"
     );
   });
 
@@ -124,12 +124,41 @@ describe("server tools", () => {
     const client = await connect();
     const result = await client.callTool({
       name: "search_academic_publications",
-      arguments: { query: "registro", institutions: ["UNED"] },
+      arguments: { query: "registro", institutions: ["CONARE"] },
+    });
+    const payload = JSON.parse(text(result));
+    expect(payload.sources.CONARE.status).toBe("ok");
+    expect(payload.total_matches).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("harvests a DSpace repository page by page and links to its own handle", async () => {
+    const item = (uuid: string, handle: string, title: string) => ({
+      _embedded: { indexableObject: { uuid, handle, metadata: { "dc.title": [{ value: title }], "dc.date.issued": [{ value: "2020" }] } } },
+    });
+    const page = (number: number, totalPages: number, objects: unknown[]) => new Response(
+      JSON.stringify({ _embedded: { searchResult: { _embedded: { objects }, page: { number, size: 100, totalPages, totalElements: 2 } } } }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("page") === "1") return page(1, 2, [item("u2", "20.500.14951/2", "Registro segundo prueba")]);
+      return page(0, 2, [item("u1", "20.500.14951/1", "Registro primero prueba")]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const result = await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "prueba", institutions: ["UNED"] },
     });
     const payload = JSON.parse(text(result));
     expect(payload.sources.UNED.status).toBe("ok");
     expect(payload.total_matches).toBe(2);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(payload.results.map((r: { landing_url: string }) => r.landing_url).sort()).toEqual([
+      "https://repositorio.uned.ac.cr/handle/20.500.14951/1",
+      "https://repositorio.uned.ac.cr/handle/20.500.14951/2",
+    ]);
   });
 
   it("returns an error when the handle is not in the cached results", async () => {
