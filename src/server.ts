@@ -1,8 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { REPOSITORIES, CACHE_TTL_SECONDS, type Repository } from "./config.js";
-import { OAIClient, HarvestCache, norm, type Record as Rec } from "./oai.js";
+import { OAIClient, HarvestCache, type Record as Rec } from "./oai.js";
 import { DSpaceClient } from "./dspace.js";
+import { queryTerms } from "./query.js";
+import { searchRecords } from "./search.js";
 import { STYLES, format_citation } from "./citations.js";
 
 export const SERVER_VERSION = "0.2.0";
@@ -20,7 +22,7 @@ function normalizeHandle(handle: string): string {
   return handle.trim().replace(/^https?:\/\/hdl\.handle\.net\//i, "");
 }
 
-export function createServer(): McpServer {
+export function createServer(options: { warm?: boolean } = {}): McpServer {
   const mcp = new McpServer({ name: "mcp-server-cr-academic", version: SERVER_VERSION });
   const oai = new OAIClient();
   const dspace = new DSpaceClient();
@@ -67,18 +69,14 @@ export function createServer(): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async (args) => {
-      const terms = norm(args.query).split(/\s+/).filter(Boolean);
+      const terms = queryTerms(args.query);
       if (!terms.length) throw new Error("query must contain at least one word");
       const repos = verifiedRepos(args.institutions);
       const { records, sources } = await collect(repos);
-      const hits = records.filter(rec => {
-        if (args.date_from != null && (rec.year == null || rec.year < args.date_from)) return false;
-        if (args.date_to != null && (rec.year == null || rec.year > args.date_to)) return false;
-        const blob = norm(rec.search_text());
-        return terms.every(t => blob.includes(t));
-      }).sort((a, b) => (b.year || 0) - (a.year || 0) || a.title.localeCompare(b.title));
+      const hits = searchRecords(records, { terms, date_from: args.date_from, date_to: args.date_to });
       const payload = {
         query: args.query,
+        terms,
         total_matches: hits.length,
         results: hits.slice(0, args.max_results),
         sources,
@@ -118,5 +116,8 @@ export function createServer(): McpServer {
     }
   );
 
+  if (options.warm) {
+    collect(verifiedRepos(null)).catch(() => {});
+  }
   return mcp;
 }

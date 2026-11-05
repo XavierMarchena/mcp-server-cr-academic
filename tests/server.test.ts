@@ -161,6 +161,20 @@ describe("server tools", () => {
     ]);
   });
 
+  it("shares one harvest between concurrent searches of the same repository", async () => {
+    const fetchMock = vi.fn(async () => new Response(OAI_RECORD, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const call = () => client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "prueba", institutions: ["CONARE"] },
+    });
+    const [a, b] = await Promise.all([call(), call()]);
+    expect(JSON.parse(text(a)).total_matches).toBe(1);
+    expect(JSON.parse(text(b)).total_matches).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("returns an error when the handle is not in the cached results", async () => {
     const client = await connect();
     const result = await client.callTool({

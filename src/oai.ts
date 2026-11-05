@@ -140,6 +140,7 @@ export class OAIClient {
 
 export class HarvestCache {
   private data = new Map<string, HarvestResult>();
+  private pending = new Map<string, Promise<HarvestResult>>();
   constructor(private harvest: (repo: Repository) => Promise<HarvestResult>, private ttl: number) {}
   private fresh(code: string): HarvestResult | undefined {
     const hit = this.data.get(code);
@@ -152,8 +153,15 @@ export class HarvestCache {
   async get(repo: Repository): Promise<HarvestResult> {
     const hit = this.fresh(repo.code);
     if (hit) return hit;
-    const result = await this.harvest(repo);
-    this.data.set(repo.code, result);
-    return result;
+    const inFlight = this.pending.get(repo.code);
+    if (inFlight) return inFlight;
+    const harvest = this.harvest(repo)
+      .then(result => {
+        this.data.set(repo.code, result);
+        return result;
+      })
+      .finally(() => this.pending.delete(repo.code));
+    this.pending.set(repo.code, harvest);
+    return harvest;
   }
 }

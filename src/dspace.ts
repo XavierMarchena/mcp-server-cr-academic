@@ -4,7 +4,7 @@ import { fetchText } from "./http.js";
 import { makeRecord, yearOf, type HarvestResult, type Record } from "./oai.js";
 
 const PAGE_SIZE = 100;
-const PARALLEL_PAGES = 4;
+const PARALLEL_PAGES = 8;
 
 interface MetadataValue { value: string }
 interface DSpaceItem {
