@@ -96,6 +96,42 @@ describe("server tools", () => {
     );
   });
 
+  it("completes a multi-page harvest when the last page has an empty resumptionToken element", async () => {
+    const page = (id: string, token: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <ListRecords>
+    <record>
+      <header><identifier>oai:repo:${id}</identifier></header>
+      <metadata>
+        <oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Registro ${id} de prueba</dc:title>
+          <dc:date>2024</dc:date>
+          <dc:identifier>https://hdl.handle.net/1234/${id}</dc:identifier>
+        </oai_dc:dc>
+      </metadata>
+    </record>
+    ${token}
+  </ListRecords>
+</OAI-PMH>`;
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.searchParams.get("resumptionToken") === "tok1") {
+        return new Response(page("2", `<resumptionToken completeListSize="2" cursor="1" />`), { status: 200 });
+      }
+      return new Response(page("1", `<resumptionToken completeListSize="2" cursor="0">tok1</resumptionToken>`), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const result = await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "registro", institutions: ["UNED"] },
+    });
+    const payload = JSON.parse(text(result));
+    expect(payload.sources.UNED.status).toBe("ok");
+    expect(payload.total_matches).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("returns an error when the handle is not in the cached results", async () => {
     const client = await connect();
     const result = await client.callTool({
