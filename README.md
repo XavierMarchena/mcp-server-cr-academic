@@ -34,13 +34,13 @@ Formats a citation for a record returned by a previous search. The record is loo
 | --- | --- | --- |
 | `CONARE` | Consejo Nacional de Rectores | Searchable |
 | `UCR` | Universidad de Costa Rica (Repositorio SIBDI-UCR, including former Kérwá items) | Searchable |
-| `UNED` | Universidad Estatal a Distancia | Searchable |
+| `UNED` | Universidad Estatal a Distancia (read through its REST API) | Searchable |
 | `BCCR` | Banco Central de Costa Rica | Configured, not yet verified |
 | `UNA`, `TEC` | Universidad Nacional, Instituto Tecnológico | Not yet configured |
 
 Each search harvests every record a repository exposes, up to `MAX_HARVEST_PAGES` pages of 100 records. The default covers about 30,000 records per repository. Repositories that reach the limit are marked `truncated` in `sources`.
 
-The first search after startup, or after the cache expires, harvests every repository and can take a minute or more. Later searches use the cache.
+The first search after startup, or after the cache expires, harvests every repository in parallel. It can take a couple of minutes. Later searches use the cache.
 
 ## Configuration
 
@@ -146,7 +146,7 @@ The entry point is `src/index.ts`, which connects the stdio transport. Tool defi
 - Harvested records are kept in memory. A restart clears the cache, so `format_citation` needs a search first.
 - Name formatting is simple. Creators with several given names or particles (for example "d.") may get awkward initials in citations.
 - Only repositories marked as verified are searched by default.
-- UNED's metadata links use the `120809` handle prefix, and those handles don't currently resolve on `hdl.handle.net` or on UNED's own site. Result links for UNED may be dead until UNED fixes its handles.
+- UNED is read through its REST API because its OAI-PMH feed is stale: it still lists the old `120809` identifiers, which no longer resolve. If UNED fixes its OAI feed, it could move back to OAI-PMH.
 
 ## License
 

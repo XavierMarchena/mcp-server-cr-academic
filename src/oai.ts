@@ -1,8 +1,7 @@
 import { XMLParser } from "fast-xml-parser";
-import { MAX_HARVEST_PAGES, REQUEST_TIMEOUT_S, REPOSITORIES, USER_AGENT } from "./config.js";
+import { MAX_HARVEST_PAGES, REPOSITORIES } from "./config.js";
 import type { Repository } from "./config.js";
-
-export class UpstreamError extends Error {}
+import { fetchText, UpstreamError } from "./http.js";
 
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_", parseTagValue: false });
 
@@ -54,6 +53,11 @@ export function makeRecord(r: Omit<Record, "landing_url" | "search_text">): Reco
 const HANDLE_RE = /(?:handle\.net\/|\/handle\/|^)(\d{4,}\/[\w.\-]+)/;
 const YEAR_RE = /\b(1[89]\d{2}|20\d{2}|21\d{2})\b/;
 
+export function yearOf(date: string | null): number | null {
+  const m = date?.match(YEAR_RE);
+  return m ? parseInt(m[1], 10) : null;
+}
+
 export function parseRecord(el: any, repo_code: string): Record | null {
   const header = el.header || el["header"];
   if (header && (header["@_status"] === "deleted")) return null;
@@ -76,11 +80,6 @@ export function parseRecord(el: any, repo_code: string): Record | null {
     if (m && !handle) handle = m[1];
   }
   const date = first("date");
-  let year: number | null = null;
-  if (date) {
-    const m = date.match(YEAR_RE);
-    if (m) year = parseInt(m[1], 10);
-  }
   const oai_id = header ? String(header.identifier ?? header["oai:identifier"] ?? "") : "";
   return makeRecord({
     repo: repo_code,
@@ -89,7 +88,7 @@ export function parseRecord(el: any, repo_code: string): Record | null {
     title: first("title") || "Untitled",
     creators: all_("creator"),
     date,
-    year,
+    year: yearOf(date),
     abstract: first("description") || "",
     subjects: all_("subject"),
     rights: first("rights"),
@@ -114,16 +113,7 @@ export class OAIClient {
   private async get(base: string, params: { [key: string]: string }): Promise<any> {
     const url = new URL(base);
     Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_S * 1000);
-    let resp;
-    try {
-      resp = await fetch(url.toString(), { headers: { "User-Agent": USER_AGENT }, signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (!resp.ok) throw new UpstreamError(`HTTP ${resp.status}`);
-    const root = parser.parse(await resp.text());
+    const root = parser.parse(await fetchText(url.toString(), "text/xml"));
     checkOAIError(root);
     return root;
   }
@@ -131,7 +121,7 @@ export class OAIClient {
     let params: { [key: string]: string } = { verb: "ListRecords", metadataPrefix: "oai_dc" };
     const out: Record[] = [];
     for (let i = 0; i < MAX_HARVEST_PAGES; i++) {
-      const root = await this.get(repo.oai_base!, params);
+      const root = await this.get(repo.base!, params);
       const recs = root?.["OAI-PMH"]?.ListRecords?.record;
       const arr = Array.isArray(recs) ? recs : (recs ? [recs] : []);
       for (const el of arr) {
@@ -150,7 +140,7 @@ export class OAIClient {
 
 export class HarvestCache {
   private data = new Map<string, HarvestResult>();
-  constructor(private client: OAIClient, private ttl: number) {}
+  constructor(private harvest: (repo: Repository) => Promise<HarvestResult>, private ttl: number) {}
   private fresh(code: string): HarvestResult | undefined {
     const hit = this.data.get(code);
     if (hit && Date.now() / 1000 - hit.fetched_at < this.ttl) return hit;
@@ -162,7 +152,7 @@ export class HarvestCache {
   async get(repo: Repository): Promise<HarvestResult> {
     const hit = this.fresh(repo.code);
     if (hit) return hit;
-    const result = await this.client.listRecords(repo);
+    const result = await this.harvest(repo);
     this.data.set(repo.code, result);
     return result;
   }
