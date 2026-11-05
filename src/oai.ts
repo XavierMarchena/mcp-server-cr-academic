@@ -1,10 +1,10 @@
 import { XMLParser } from "fast-xml-parser";
-import { MAX_HARVEST_PAGES, REQUEST_TIMEOUT_S, USER_AGENT } from "./config.js";
+import { MAX_HARVEST_PAGES, REQUEST_TIMEOUT_S, REPOSITORIES, USER_AGENT } from "./config.js";
 import type { Repository } from "./config.js";
 
 export class UpstreamError extends Error {}
 
-const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_" });
+const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_", parseTagValue: false });
 
 export function norm(text: string): string {
   return text.normalize("NFKD").replace(/[^\x00-\x7F]/g, "").toLowerCase();
@@ -23,14 +23,25 @@ export interface Record {
   rights: string | null;
   language: string | null;
   urls: string[];
+  host?: string | null;
   landing_url: string | null;
   search_text(): string;
+}
+
+function hostnameOf(url: string): string | null {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
 }
 
 export function makeRecord(r: Omit<Record, "landing_url" | "search_text">): Record {
   return {
     ...r,
     get landing_url() {
+      const own = r.host ? r.urls.find(u => hostnameOf(u) === r.host) : undefined;
+      if (own) return own;
       if (r.handle) return `https://hdl.handle.net/${r.handle}`;
       return r.urls[0] || null;
     },
@@ -84,6 +95,7 @@ export function parseRecord(el: any, repo_code: string): Record | null {
     rights: first("rights"),
     language: first("language"),
     urls,
+    host: REPOSITORIES[repo_code]?.host ?? null,
   });
 }
 
@@ -126,9 +138,11 @@ export class OAIClient {
         const r = parseRecord(el, repo.code);
         if (r) out.push(r);
       }
-      const token = root?.["OAI-PMH"]?.ListRecords?.resumptionToken?.["#text"] ?? root?.["OAI-PMH"]?.ListRecords?.resumptionToken;
-      if (!token) return { records: out, truncated: false, fetched_at: Date.now() / 1000 };
-      params = { verb: "ListRecords", resumptionToken: String(token).trim() };
+      const tokenNode = root?.["OAI-PMH"]?.ListRecords?.resumptionToken;
+      const token = typeof tokenNode === "object" && tokenNode !== null ? tokenNode["#text"] : tokenNode;
+      const tokenValue = token == null ? "" : String(token).trim();
+      if (!tokenValue) return { records: out, truncated: false, fetched_at: Date.now() / 1000 };
+      params = { verb: "ListRecords", resumptionToken: tokenValue };
     }
     return { records: out, truncated: true, fetched_at: Date.now() / 1000 };
   }

@@ -8,5 +8,7 @@ Initial npm release.
 
 - `search_academic_publications`: searches harvested records from Costa Rican institutional repositories (OAI-PMH), with accent-insensitive matching, year filters, and repository selection.
 - `format_citation`: formats a citation (APA7, BibTeX, IEEE) for a record returned by a previous search.
+- Repositories: CONARE, UCR (Repositorio SIBDI-UCR, including former Kérwá items), and UNED.
+- Result links prefer the repository's own URL and fall back to the handle.
 - OAI-PMH error responses are reported in the per-repository `sources` status.
-- Configurable via `CACHE_TTL`, `MAX_HARVEST_PAGES`, and `CR_ACADEMIC_USER_AGENT`.
+- Configurable via `CACHE_TTL`, `MAX_HARVEST_PAGES` (default 300), and `CR_ACADEMIC_USER_AGENT`.

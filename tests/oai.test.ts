@@ -44,6 +44,29 @@ describe("parseRecord", () => {
   });
 });
 
+describe("landing_url", () => {
+  it("prefers the repository's own URL over the handle resolver", () => {
+    const el = {
+      header: { identifier: "oai:repositorio.sibdi.ucr.ac.cr:123456789/19868" },
+      metadata: {
+        "oai_dc:dc": {
+          "dc:title": "Título",
+          "dc:identifier": [
+            "https://hdl.handle.net/123456789/19868",
+            "https://repositorio.sibdi.ucr.ac.cr/handle/123456789/19868",
+          ],
+        },
+      },
+    };
+    const r = parseRecord(el, "UCR");
+    expect(r!.landing_url).toBe("https://repositorio.sibdi.ucr.ac.cr/handle/123456789/19868");
+  });
+  it("falls back to the handle when no URL is on the repository host", () => {
+    const r = makeRecord({ repo: "UCR", oai_id: "id", handle: "1234/5", title: "t", creators: [], date: null, year: null, abstract: "", subjects: [], rights: null, language: null, urls: ["https://example.org/x"], host: "repositorio.sibdi.ucr.ac.cr" });
+    expect(r.landing_url).toBe("https://hdl.handle.net/1234/5");
+  });
+});
+
 describe("makeRecord", () => {
   it("landing_url from handle", () => {
     const r = makeRecord({ repo: "X", oai_id: "id", handle: "1234/5", title: "t", creators: [], date: null, year: null, abstract: "", subjects: [], rights: null, language: null, urls: [] });

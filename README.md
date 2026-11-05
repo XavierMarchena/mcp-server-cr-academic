@@ -33,11 +33,14 @@ Formats a citation for a record returned by a previous search. The record is loo
 | Code | Institution | Status |
 | --- | --- | --- |
 | `CONARE` | Consejo Nacional de Rectores | Searchable |
+| `UCR` | Universidad de Costa Rica (Repositorio SIBDI-UCR, including former Kérwá items) | Searchable |
 | `UNED` | Universidad Estatal a Distancia | Searchable |
 | `BCCR` | Banco Central de Costa Rica | Configured, not yet verified |
-| `UCR`, `UNA`, `TEC` | Universidad de Costa Rica, Universidad Nacional, Instituto Tecnológico | Not yet configured |
+| `UNA`, `TEC` | Universidad Nacional, Instituto Tecnológico | Not yet configured |
 
-Searches cover the first 5,000 records each repository returns during harvest, in the repository's own order. Repositories with more records are marked `truncated` in `sources`, and records beyond that limit are not searched.
+Each search harvests every record a repository exposes, up to `MAX_HARVEST_PAGES` pages of 100 records. The default covers about 30,000 records per repository. Repositories that reach the limit are marked `truncated` in `sources`.
+
+The first search after startup, or after the cache expires, harvests every repository and can take a minute or more. Later searches use the cache.
 
 ## Configuration
 
@@ -46,10 +49,10 @@ Set these environment variables in your client's `env` or `environment` block. A
 | Variable | Default | Description |
 | --- | --- | --- |
 | `CACHE_TTL` | `86400` | Seconds to keep harvested records in memory. |
-| `MAX_HARVEST_PAGES` | `50` | Maximum OAI-PMH pages per repository per harvest. |
+| `MAX_HARVEST_PAGES` | `300` | Maximum OAI-PMH pages per repository per harvest (100 records per page). |
 | `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.2.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
 
-The first search against a repository can take several seconds while it harvests. Later searches use the cache until `CACHE_TTL` expires.
+Harvested records are cached in memory until `CACHE_TTL` expires.
 
 ## Client setup
 
@@ -67,13 +70,13 @@ Add to `opencode.json` in your project, or to `~/.config/opencode/opencode.json`
       "type": "local",
       "command": ["npx", "-y", "mcp-server-cr-academic"],
       "enabled": true,
-      "timeout": 120000
+      "timeout": 180000
     }
   }
 }
 ```
 
-The `timeout` is raised because the first search against a repository can take longer than opencode's 30-second default.
+The `timeout` is raised because the first search, which harvests every repository, can take over a minute. opencode's default is 30 seconds.
 
 ### Claude Desktop
 
@@ -143,6 +146,7 @@ The entry point is `src/index.ts`, which connects the stdio transport. Tool defi
 - Harvested records are kept in memory. A restart clears the cache, so `format_citation` needs a search first.
 - Name formatting is simple. Creators with several given names or particles (for example "d.") may get awkward initials in citations.
 - Only repositories marked as verified are searched by default.
+- UNED's metadata links use the `120809` handle prefix, and those handles don't currently resolve on `hdl.handle.net` or on UNED's own site. Result links for UNED may be dead until UNED fixes its handles.
 
 ## License
 
