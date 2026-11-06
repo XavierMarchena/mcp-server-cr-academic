@@ -28,6 +28,42 @@ Formats a citation for a record returned by a previous search. The record is loo
 | `style` | `APA7`, `BibTeX`, or `IEEE` | Defaults to `APA7`. |
 | `institution` | string | Repository code to search in. Defaults to all verified repositories. |
 
+### `download_pdf`
+
+Downloads the PDF of a record into a local folder and returns the saved path, size, and SHA-256 checksum. Use the handle from a search result.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `institution` | string, required | Verified repository code, for example `"UCR"`. |
+| `handle` | string, required | Handle such as `20.500.14951/3427`, or its URL. |
+| `output_dir` | string, optional | Subfolder of the download folder, for example `"tesis/UCR"`. Must stay inside the download folder. Defaults to the folder itself. |
+
+Only verified repositories are supported (CONARE, UCR, UNED). The tool reads the item through the repository's REST API, so it does not depend on search results and works for any handle the repository knows. It downloads only files the repository serves publicly, and it never bypasses logins.
+
+Each download is capped at 100 MiB, checked for a `%PDF-` header, and written atomically, so a failed transfer leaves no partial file. Failures are returned as a tool error with a `code`:
+
+| Code | Meaning |
+| --- | --- |
+| `outside_download_dir` | `output_dir` resolves outside the download folder, directly or through a link. Nothing is downloaded. |
+| `not_found` | The repository has no item with this handle. |
+| `no_files` | The record has no files attached (UNED records currently do not). |
+| `no_pdf` | The record has files, but none is a PDF. The message lists them. |
+| `link_only` | The repository's PDF is a one-page link to the document (common for CONARE), and no open copy of the article could be found. Nothing is saved. The response includes `external_url` (the address the file points to, usually a DOI) and `message` lists what was tried. |
+
+When the repository only links to the article, `download_pdf` looks for an open copy in this order, and accepts the first one that is a real PDF of the same work:
+
+1. Another record with the same DOI in the harvested repositories (`via: "repository"`).
+2. The linked address, if it is itself a PDF (`via: "link"`).
+3. Open-access PDF locations for the DOI from [OpenAlex](https://openalex.org) (`via: "openalex"`).
+
+A copy counts as the same work when its text contains the DOI, or when most of the record's title words appear in its first two pages. Paywalled and login-protected files are never fetched around, and sites that refuse automated access (such as HTTP 403) are reported as failed attempts.
+
+The result's `via` field says which route produced the file, and `source_url` gives where it came from. Open-access copies may be preprints or other versions of the work, not necessarily the published version.
+| `restricted` | The repository denied access, usually because the file requires login. |
+| `too_large` | The file is larger than 100 MiB. |
+| `invalid_pdf` | The file does not start with a PDF header. |
+| `not_configured` | The repository is not verified or has no REST endpoint. |
+
 ## Repositories
 
 | Code | Institution | Status |
@@ -51,6 +87,7 @@ Set these environment variables in your client's `env` or `environment` block. A
 | `CACHE_TTL` | `86400` | Seconds to keep harvested records in memory. |
 | `MAX_HARVEST_PAGES` | `300` | Maximum OAI-PMH pages per repository per harvest (100 records per page). |
 | `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.2.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
+| `CR_ACADEMIC_DOWNLOAD_DIR` | `~/cr-academic-downloads` | Root folder for `download_pdf`. Clients can choose only a subfolder with `output_dir`; paths that resolve outside this folder, including through links, are refused. |
 
 Harvested records are cached in memory until `CACHE_TTL` expires.
 

@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "../src/server.js";
@@ -30,8 +33,8 @@ function stubFetch(body: string) {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 200 })));
 }
 
-async function connect() {
-  const server = createServer();
+async function connect(downloadDir?: string) {
+  const server = createServer({ downloadDir });
   const client = new Client({ name: "test-client", version: "0.0.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -50,7 +53,7 @@ describe("server tools", () => {
   it("lists the search and citation tools with descriptions", async () => {
     const client = await connect();
     const { tools } = await client.listTools();
-    expect(tools.map(t => t.name).sort()).toEqual(["format_citation", "search_academic_publications"]);
+    expect(tools.map(t => t.name).sort()).toEqual(["download_pdf", "format_citation", "search_academic_publications"]);
     expect(tools.every(t => t.description && t.description.length > 0)).toBe(true);
   });
 
@@ -173,6 +176,152 @@ describe("server tools", () => {
     expect(JSON.parse(text(a)).total_matches).toBe(1);
     expect(JSON.parse(text(b)).total_matches).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("downloads a record's PDF into the download folder", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cr-tool-"));
+    try {
+      const pdf = Buffer.from("%PDF-1.7 tool test");
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/pid/find")) return new Response(JSON.stringify({ uuid: "u1", name: "Tesis" }), { status: 200 });
+        if (url.endsWith("/core/items/u1/bundles")) {
+          return new Response(JSON.stringify({ _embedded: { bundles: [{ name: "ORIGINAL", _links: { bitstreams: { href: "https://repositorio.uned.ac.cr/server/api/b" } } }] } }), { status: 200 });
+        }
+        if (url.endsWith("/server/api/b")) {
+          return new Response(JSON.stringify({ _embedded: { bitstreams: [{ name: "tesis.pdf", _links: { content: { href: "https://repositorio.uned.ac.cr/c" } } }] } }), { status: 200 });
+        }
+        return new Response(pdf, { status: 200, headers: { "Content-Type": "application/pdf" } });
+      }));
+      const client = await connect(dir);
+      const result = await client.callTool({
+        name: "download_pdf",
+        arguments: { institution: "UNED", handle: "https://repositorio.uned.ac.cr/handle/20.500.14951/3427" },
+      });
+      expect(result.isError).toBeFalsy();
+      const payload = JSON.parse(text(result));
+      expect(payload.status).toBe("ok");
+      expect(payload.path).toBe(join(dir, "UNED_20.500.14951_3427.pdf"));
+      expect(payload.bytes).toBe(pdf.length);
+      expect(Buffer.from(await readFile(payload.path))).toEqual(pdf);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("saves into a subfolder of the download folder when output_dir is given", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cr-sub-"));
+    try {
+      const pdf = Buffer.from("%PDF-1.7 subfolder");
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/pid/find")) return new Response(JSON.stringify({ uuid: "u1", name: "Tesis" }), { status: 200 });
+        if (url.endsWith("/bundles")) return new Response(JSON.stringify({ _embedded: { bundles: [{ name: "ORIGINAL", _links: { bitstreams: { href: "https://repositorio.uned.ac.cr/server/api/b" } } }] } }), { status: 200 });
+        if (url.endsWith("/server/api/b")) return new Response(JSON.stringify({ _embedded: { bitstreams: [{ name: "t.pdf", _links: { content: { href: "https://repositorio.uned.ac.cr/c" } } }] } }), { status: 200 });
+        return new Response(pdf, { status: 200 });
+      }));
+      const client = await connect(dir);
+      const result = await client.callTool({
+        name: "download_pdf",
+        arguments: { institution: "UNED", handle: "20.500.14951/3427", output_dir: "tesis/UNED" },
+      });
+      const payload = JSON.parse(text(result));
+      expect(payload.path).toBe(join(dir, "tesis", "UNED", "UNED_20.500.14951_3427.pdf"));
+      expect(Buffer.from(await readFile(payload.path))).toEqual(pdf);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an output_dir outside the download folder before contacting the repository", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect(join(tmpdir(), "cr-root-unused"));
+    const result = await client.callTool({
+      name: "download_pdf",
+      arguments: { institution: "UCR", handle: "123456789/1", output_dir: "../../etc" },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(text(result))).toMatchObject({ status: "error", code: "outside_download_dir" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the linked address when the repository only holds a link to the document", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "cr-link-"));
+    try {
+      const stub = Buffer.from(
+        "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n" +
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n" +
+        "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n" +
+        "5 0 obj\n<< /Length 90 >>\nstream\nBT /F1 12 Tf 72 720 Td (Enlace para consultar el contenido https://doi.org/10.1007/s10722-021-01291-5) Tj ET\nendstream\nendobj\n" +
+        "trailer\n<< /Root 1 0 R /Size 6 >>\n%%EOF\n",
+        "latin1",
+      );
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("/pid/find")) return new Response(JSON.stringify({ uuid: "u1", name: "Tesis" }), { status: 200 });
+        if (url.endsWith("/bundles")) return new Response(JSON.stringify({ _embedded: { bundles: [{ name: "ORIGINAL", _links: { bitstreams: { href: "https://repositorio.conare.ac.cr/server/api/b" } } }] } }), { status: 200 });
+        if (url.endsWith("/server/api/b")) return new Response(JSON.stringify({ _embedded: { bitstreams: [{ name: "Enlace para consultar el contenido.pdf", _links: { content: { href: "https://repositorio.conare.ac.cr/c" } } }] } }), { status: 200 });
+        return new Response(stub, { status: 200 });
+      }));
+      const client = await connect(dir);
+      const result = await client.callTool({
+        name: "download_pdf",
+        arguments: { institution: "CONARE", handle: "20.500.12337/11841" },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(text(result))).toMatchObject({
+        status: "error",
+        code: "link_only",
+        external_url: "https://doi.org/10.1007/s10722-021-01291-5",
+      });
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports download failures as a tool error with a code", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
+    const client = await connect("unused-dir");
+    const result = await client.callTool({
+      name: "download_pdf",
+      arguments: { institution: "UCR", handle: "123456789/1" },
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(text(result))).toMatchObject({ status: "error", code: "not_found" });
+  });
+
+  it("formats a citation for a CONARE record, whose handle has a 20.500 prefix", async () => {
+    const conare = `<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <ListRecords>
+    <record>
+      <header><identifier>oai:repositorio.conare.ac.cr:20.500.12337/11841</identifier></header>
+      <metadata>
+        <oai_dc:dc xmlns:oai_dc="http://www.openarchives.org/OAI/2.0/oai_dc/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+          <dc:title>Diversidad genética de prueba</dc:title>
+          <dc:creator>Pérez, Ana</dc:creator>
+          <dc:date>2026-08-12</dc:date>
+          <dc:identifier>https://doi.org/10.1007/s10722-021-01291-5</dc:identifier>
+          <dc:identifier>https://hdl.handle.net/20.500.12337/11841</dc:identifier>
+        </oai_dc:dc>
+      </metadata>
+    </record>
+  </ListRecords>
+</OAI-PMH>`;
+    stubFetch(conare);
+    const client = await connect();
+    await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "diversidad", institutions: ["CONARE"] },
+    });
+    const result = await client.callTool({
+      name: "format_citation",
+      arguments: { handle: "https://hdl.handle.net/20.500.12337/11841", style: "APA7" },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(text(result)).toContain("https://hdl.handle.net/20.500.12337/11841");
   });
 
   it("returns an error when the handle is not in the cached results", async () => {

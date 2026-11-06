@@ -50,7 +50,7 @@ export function makeRecord(r: Omit<Record, "landing_url" | "search_text">): Reco
   };
 }
 
-const HANDLE_RE = /(?:handle\.net\/|\/handle\/|^)(\d{4,}\/[\w.\-]+)/;
+const HANDLE_RE = /(?:handle\.net\/|\/handle\/|^)((?:\d{4,}|20\.\d+(?:\.\d+)*)\/[\w.\-]+)/;
 const YEAR_RE = /\b(1[89]\d{2}|20\d{2}|21\d{2})\b/;
 
 export function yearOf(date: string | null): number | null {

@@ -42,6 +42,18 @@ describe("parseRecord", () => {
     expect(r!.handle).toBe("1234/5");
     expect(r!.abstract).toBe("An abstract");
   });
+  it("extracts handles with a 20.500.x prefix (CONARE)", () => {
+    const el = {
+      header: { identifier: "oai:repositorio.conare.ac.cr:20.500.12337/11841" },
+      metadata: {
+        "oai_dc:dc": {
+          "dc:title": "Título",
+          "dc:identifier": ["https://doi.org/10.1007/s10722-021-01291-5", "https://hdl.handle.net/20.500.12337/11841"],
+        },
+      },
+    };
+    expect(parseRecord(el, "CONARE")!.handle).toBe("20.500.12337/11841");
+  });
 });
 
 describe("landing_url", () => {
