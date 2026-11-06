@@ -27,9 +27,9 @@ export function restBase(repo: Repository): string | null {
 
 export const REPOSITORIES: Record<string, Repository> = {
   CONARE: { code: "CONARE", name: "Consejo Nacional de Rectores", harvest: "oai", base: "https://repositorio.conare.ac.cr/server/oai/request", host: "repositorio.conare.ac.cr", verified: true },
-  BCCR: { code: "BCCR", name: "Banco Central de Costa Rica", harvest: "oai", base: "https://repositorioinvestigaciones.bccr.fi.cr/oai/request", host: "repositorioinvestigaciones.bccr.fi.cr", verified: false },
+  BCCR: { code: "BCCR", name: "Banco Central de Costa Rica", harvest: "dspace", base: "https://repositorioinvestigaciones.bccr.fi.cr/server/api", host: "repositorioinvestigaciones.bccr.fi.cr", verified: true },
   UCR: { code: "UCR", name: "Universidad de Costa Rica (Repositorio SIBDI-UCR)", harvest: "oai", base: "https://repositorio.sibdi.ucr.ac.cr/server/oai/request", host: "repositorio.sibdi.ucr.ac.cr", verified: true },
-  UNA: { code: "UNA", name: "Universidad Nacional", harvest: "oai", base: null, host: null, verified: false },
-  TEC: { code: "TEC", name: "Instituto Tecnológico de Costa Rica", harvest: "oai", base: null, host: null, verified: false },
+  UNA: { code: "UNA", name: "Universidad Nacional", harvest: "oai", base: "https://repositorio.una.ac.cr/server/oai/request", host: "repositorio.una.ac.cr", verified: true },
+  TEC: { code: "TEC", name: "Instituto Tecnológico de Costa Rica", harvest: "oai", base: "https://repositoriotec.tec.ac.cr/server/oai/request", host: "repositoriotec.tec.ac.cr", verified: true },
   UNED: { code: "UNED", name: "Universidad Estatal a Distancia", harvest: "dspace", base: "https://repositorio.uned.ac.cr/server/api", host: "repositorio.uned.ac.cr", verified: true },
 };

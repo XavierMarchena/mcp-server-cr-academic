@@ -38,7 +38,7 @@ Downloads the PDF of a record into a local folder and returns the saved path, si
 | `handle` | string, required | Handle such as `20.500.14951/3427`, or its URL. |
 | `output_dir` | string, optional | Subfolder of the download folder, for example `"tesis/UCR"`. Must stay inside the download folder. Defaults to the folder itself. |
 
-Only verified repositories are supported (CONARE, UCR, UNED). The tool reads the item through the repository's REST API, so it does not depend on search results and works for any handle the repository knows. It downloads only files the repository serves publicly, and it never bypasses logins.
+Only verified repositories are supported (BCCR, CONARE, UCR, UNA, TEC, UNED). The tool reads the item through the repository's REST API, so it does not depend on search results and works for any handle the repository knows. It downloads only files the repository serves publicly, and it never bypasses logins.
 
 Each download is capped at 100 MiB, checked for a `%PDF-` header, and written atomically, so a failed transfer leaves no partial file. Failures are returned as a tool error with a `code`:
 
@@ -71,12 +71,13 @@ The result's `via` field says which route produced the file, and `source_url` gi
 | `CONARE` | Consejo Nacional de Rectores | Searchable |
 | `UCR` | Universidad de Costa Rica (Repositorio SIBDI-UCR, including former Kérwá items) | Searchable |
 | `UNED` | Universidad Estatal a Distancia (read through its REST API) | Searchable |
-| `BCCR` | Banco Central de Costa Rica | Configured, not yet verified |
-| `UNA`, `TEC` | Universidad Nacional, Instituto Tecnológico | Not yet configured |
+| `BCCR` | Banco Central de Costa Rica (read through its REST API; its OAI-PMH endpoint returns HTTP 500) | Searchable |
+| `UNA` | Universidad Nacional (Repositorio Académico Institucional, OAI-PMH) | Searchable, slow first harvest (about 5 minutes for about 14,000 records) |
+| `TEC` | Instituto Tecnológico de Costa Rica (RepositorioTEC, OAI-PMH) | Searchable |
 
 Each search harvests every record a repository exposes, up to `MAX_HARVEST_PAGES` pages of 100 records. The default covers about 30,000 records per repository. Repositories that reach the limit are marked `truncated` in `sources`.
 
-The server starts harvesting every repository as soon as it launches, so the first search usually finds the cache ready. Harvests run in parallel, and REST-based repositories fetch pages in batches. A cold harvest can still take a minute or two. Later searches use the cache until `CACHE_TTL` expires.
+The server starts harvesting every repository as soon as it launches, so the first search usually finds the cache ready. Harvests run in parallel, and REST-based repositories fetch pages in batches. Repositories sometimes drop connections under load, so each request is retried up to five times with growing pauses. A cold harvest of UNA can still take several minutes, and a search that runs during it waits for the harvest to finish. Later searches use the cache until `CACHE_TTL` expires.
 
 ## Configuration
 
@@ -113,7 +114,7 @@ Add to `opencode.json` in your project, or to `~/.config/opencode/opencode.json`
 }
 ```
 
-The `timeout` is raised because the first search, which harvests every repository, can take over a minute. opencode's default is 30 seconds.
+The `timeout` is raised because the first search, which harvests every repository, can take over a minute. opencode's default is 30 seconds. A search that includes UNA during its first harvest can take about five minutes, so either raise the timeout further or wait for the background harvest to finish.
 
 ### Claude Desktop
 
