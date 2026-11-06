@@ -16,7 +16,8 @@ function makePdf(pages: string[]): Buffer {
   objects[2] = `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + 2 * i} 0 R`).join(" ")}] /Count ${n} >>`;
   objects[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
   pages.forEach((text, i) => {
-    const content = text ? `BT /F1 12 Tf 72 720 Td (${text.replace(/[()\\]/g, "\\$&")}) Tj ET` : "";
+    const lines = text.split("\n").map(line => `(${line.replace(/[()\\]/g, "\\$&")}) Tj 0 -14 Td`);
+    const content = text ? `BT /F1 12 Tf 72 720 Td ${lines.join(" ")} ET` : "";
     objects[4 + 2 * i] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>`;
     objects[5 + 2 * i] = `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;
   });
@@ -159,6 +160,10 @@ describe("downloadPdf", () => {
     expect(r.file_name).toBe("UCR_123456789_28901.pdf");
   });
 
+  it("rejoins a linked address that the PDF wraps onto the next line", async () => {
+    expect(await linkOnlyUrl(makePdf(["Enlace para consultar el contenido\nhttps://example.org/uploads/tainacan-\nitems/31476/276.pdf"]))).toBe("https://example.org/uploads/tainacan-items/31476/276.pdf");
+  });
+
   it("keeps parentheses inside the linked address", async () => {
     expect(await linkOnlyUrl(makePdf(["Disponible en: http://example.org/20%20(05)%202013/a.pdf"]))).toBe("http://example.org/20%20(05)%202013/a.pdf");
   });
@@ -277,6 +282,40 @@ describe("resolving a link-only record", () => {
     const r = await downloadPdf(ucr, SELF, dir);
     expect(r.via).toBe("link");
     expect(r.source_url).toBe("https://files.test/a.pdf");
+  });
+
+  it("uses the record's DOI metadata when the stub link points to a wrong DOI", async () => {
+    const copy = article();
+    const routes = selfRoutes(makePdf(["Enlace para consultar el contenido https://doi.org/10.1000/wrong-999"]));
+    const uuid = `uuid-${SELF.replace(/\W/g, "")}`;
+    routes[`${ucrApi}/pid/find?id=${encodeURIComponent(SELF)}`] = {
+      body: JSON.stringify({ uuid, name: TITLE, metadata: { "dc.identifier.doi": [{ value: `doi: ${DOI}` }] } }),
+      type: "application/json",
+    };
+    serve({
+      ...routes,
+      [`https://api.openalex.org/works/doi:${encodeURIComponent(DOI)}`]: {
+        body: JSON.stringify({ best_oa_location: { pdf_url: "https://oa.test/articulo.pdf" }, locations: [] }),
+        type: "application/json",
+      },
+      "https://oa.test/articulo.pdf": { body: copy, type: "application/pdf" },
+    });
+    const r = await downloadPdf(ucr, SELF, dir);
+    expect(r.via).toBe("openalex");
+    expect(Buffer.from(await readFile(r.path))).toEqual(copy);
+  });
+
+  it("reports the DOI from the record metadata when no copy is found", async () => {
+    const routes = selfRoutes(stub());
+    const uuid = `uuid-${SELF.replace(/\W/g, "")}`;
+    routes[`${ucrApi}/pid/find?id=${encodeURIComponent(SELF)}`] = {
+      body: JSON.stringify({ uuid, name: TITLE, metadata: { "dc.identifier.doi": [{ value: `doi: ${DOI}` }] } }),
+      type: "application/json",
+    };
+    serve(routes);
+    const error = await downloadPdf(ucr, SELF, dir).catch(e => e as DownloadError);
+    expect(error.code).toBe("link_only");
+    expect(error.externalUrl).toBe(`https://doi.org/${DOI}`);
   });
 
   it("does not accept an open copy that is a different document", async () => {

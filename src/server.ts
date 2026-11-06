@@ -6,9 +6,10 @@ import { DSpaceClient } from "./dspace.js";
 import { queryTerms } from "./query.js";
 import { searchRecords } from "./search.js";
 import { STYLES, format_citation } from "./citations.js";
-import { DownloadError, downloadPdf, extractDoi, resolveOutputDir, type Alternative } from "./pdf.js";
+import { DownloadError, downloadPdf, extractDoi, recordFiles, resolveOutputDir, type Alternative, type RecordFiles } from "./pdf.js";
 
 export const SERVER_VERSION = "0.2.0";
+
 
 function verifiedRepos(codes?: string[] | null): Repository[] {
   if (!codes) return Object.values(REPOSITORIES).filter(r => r.verified);
@@ -27,6 +28,20 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
   const mcp = new McpServer({ name: "mcp-server-cr-academic", version: SERVER_VERSION });
   const oai = new OAIClient();
   const dspace = new DSpaceClient();
+  const fileCache = new Map<string, { at: number; files: RecordFiles | null }>();
+  const filesOf = async (repo: Repository, handle: string): Promise<RecordFiles | null> => {
+    const key = `${repo.code}|${handle}`;
+    const hit = fileCache.get(key);
+    if (hit && Date.now() / 1000 - hit.at < CACHE_TTL_SECONDS) return hit.files;
+    let files: RecordFiles | null;
+    try {
+      files = await recordFiles(repo, handle);
+    } catch {
+      return null;
+    }
+    fileCache.set(key, { at: Date.now() / 1000, files });
+    return files;
+  };
   const cache = new HarvestCache(
     repo => (repo.harvest === "dspace" ? dspace.listItems(repo) : oai.listRecords(repo)),
     CACHE_TTL_SECONDS,
@@ -59,7 +74,9 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
       description:
         "Search academic publications (theses, articles, reports) in Costa Rican institutional repositories. " +
         "Matches every query word against title, creators, abstract and subjects, accent-insensitive. " +
-        "Returns matches sorted by publication year, newest first, among the harvested records, with handles and landing URLs.",
+        "Returns matches sorted by publication year, newest first, among the harvested records, with handles and landing URLs. " +
+        "Each returned result has has_pdf: true or false when the repository was checked, or null when it could not be checked. " +
+        "For CONARE, has_pdf true can still be a link-only file; download_pdf reports that case.",
       inputSchema: {
         query: z.string().min(1).describe("Free-text search. Every word must appear in the record (case and accent insensitive)."),
         institutions: z.array(z.string()).optional().describe("Repository codes to search, e.g. [\"CONARE\", \"UNED\"]. Defaults to all verified repositories."),
@@ -75,11 +92,16 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
       const repos = verifiedRepos(args.institutions);
       const { records, sources } = await collect(repos);
       const hits = searchRecords(records, { terms, date_from: args.date_from, date_to: args.date_to });
+      const results = await Promise.all(hits.slice(0, args.max_results).map(async rec => {
+        const repo = REPOSITORIES[rec.repo];
+        const files = repo && rec.handle ? await filesOf(repo, rec.handle) : null;
+        return { ...rec, has_pdf: files ? files.has_pdf : null };
+      }));
       const payload = {
         query: args.query,
         terms,
         total_matches: hits.length,
-        results: hits.slice(0, args.max_results),
+        results,
         sources,
       };
       return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
@@ -143,6 +165,21 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
           "Subfolder of the download folder to save into, e.g. \"tesis/UCR\". Must stay inside the download folder. Defaults to the download folder itself."
         ),
       },
+      outputSchema: {
+        status: z.enum(["ok", "error"]),
+        repo: z.string().optional(),
+        handle: z.string().optional(),
+        title: z.string().optional(),
+        path: z.string().optional(),
+        file_name: z.string().optional(),
+        bytes: z.number().optional(),
+        sha256: z.string().optional(),
+        via: z.enum(["record", "repository", "link", "openalex"]).optional(),
+        source_url: z.string().optional(),
+        code: z.string().optional(),
+        message: z.string().optional(),
+        external_url: z.string().optional(),
+      },
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
     async (args) => {
@@ -150,20 +187,23 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
       try {
         const dir = await resolveOutputDir(downloadRoot, args.output_dir);
         const result = await downloadPdf(repo, normalizeHandle(args.handle), dir, findAlternatives);
-        return { content: [{ type: "text", text: JSON.stringify({ status: "ok", ...result }, null, 2) }] };
+        const structuredContent = { status: "ok" as const, ...result };
+        return {
+          content: [{ type: "text", text: JSON.stringify(structuredContent, null, 2) }],
+          structuredContent,
+        };
       } catch (e) {
         if (!(e instanceof DownloadError)) throw e;
+        const structuredContent = {
+          status: "error" as const,
+          code: e.code,
+          message: e.message,
+          ...(e.externalUrl ? { external_url: e.externalUrl } : {}),
+        };
         return {
           isError: true,
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              status: "error",
-              code: e.code,
-              message: e.message,
-              ...(e.externalUrl ? { external_url: e.externalUrl } : {}),
-            }, null, 2),
-          }],
+          content: [{ type: "text", text: JSON.stringify(structuredContent, null, 2) }],
+          structuredContent,
         };
       }
     }

@@ -9,6 +9,8 @@ All notable changes to this project are documented here. This project follows [S
 - `download_pdf` no longer saves link-only files when no open copy is found. Some CONARE records (11 of 40 in a sample) store a one-page PDF that only links to the article, usually by DOI. Those return `link_only` with `external_url` instead of being saved. Detection uses `unpdf` (a new runtime dependency) to read the PDF text.
 - CONARE handles such as `20.500.12337/11841` are now extracted from records, so `format_citation` and `download_pdf` work for CONARE.
 - `format_citation` and `download_pdf` accept repository URLs (for example `https://repositorio.uned.ac.cr/handle/20.500.14951/3427`) as well as bare handles.
+- `download_pdf` returns structured fields (`status`, `code`, `message`, `external_url`, `path`, ...) through `structuredContent`, so clients no longer need to parse the JSON text.
+- `search_academic_publications` adds `has_pdf` to each returned result (`true`, `false`, or `null` when the repository could not be checked). The check runs only on returned results and is cached for the cache TTL.
 
 ## 0.2.0
 
