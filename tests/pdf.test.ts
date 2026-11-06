@@ -197,8 +197,8 @@ describe("downloadPdf", () => {
 
   it("refuses repositories that are not verified", async () => {
     const fetchMock = stubRepository();
-    expect(await codeOf(downloadPdf(REPOSITORIES.BCCR, "1/2", dir))).toBe("not_configured");
-    expect(await codeOf(downloadPdf(REPOSITORIES.UNA, "1/2", dir))).toBe("not_configured");
+    const unverified = { ...REPOSITORIES.UNA, verified: false };
+    expect(await codeOf(downloadPdf(unverified, "1/2", dir))).toBe("not_configured");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
@@ -407,6 +407,7 @@ describe("helpers", () => {
   it("maps OAI endpoints to their REST API base", () => {
     expect(restBase(REPOSITORIES.CONARE)).toBe("https://repositorio.conare.ac.cr/server/api");
     expect(restBase(REPOSITORIES.UNED)).toBe("https://repositorio.uned.ac.cr/server/api");
-    expect(restBase(REPOSITORIES.UNA)).toBeNull();
+    expect(restBase(REPOSITORIES.UNA)).toBe("https://repositorio.una.ac.cr/server/api");
+    expect(restBase({ ...REPOSITORIES.UNA, base: null })).toBeNull();
   });
 });
