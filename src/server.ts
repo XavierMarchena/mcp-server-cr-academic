@@ -1,11 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { REPOSITORIES, CACHE_TTL_SECONDS, type Repository } from "./config.js";
+import { REPOSITORIES, CACHE_TTL_SECONDS, DOWNLOAD_DIR, type Repository } from "./config.js";
 import { OAIClient, HarvestCache, type Record as Rec } from "./oai.js";
 import { DSpaceClient } from "./dspace.js";
 import { queryTerms } from "./query.js";
 import { searchRecords } from "./search.js";
 import { STYLES, format_citation } from "./citations.js";
+import { DownloadError, downloadPdf, extractDoi, resolveOutputDir, type Alternative } from "./pdf.js";
 
 export const SERVER_VERSION = "0.2.0";
 
@@ -19,10 +20,10 @@ function verifiedRepos(codes?: string[] | null): Repository[] {
 }
 
 function normalizeHandle(handle: string): string {
-  return handle.trim().replace(/^https?:\/\/hdl\.handle\.net\//i, "");
+  return handle.trim().replace(/^https?:\/\/(hdl\.handle\.net|[^/]+\/handle)\//i, "");
 }
 
-export function createServer(options: { warm?: boolean } = {}): McpServer {
+export function createServer(options: { warm?: boolean; downloadDir?: string } = {}): McpServer {
   const mcp = new McpServer({ name: "mcp-server-cr-academic", version: SERVER_VERSION });
   const oai = new OAIClient();
   const dspace = new DSpaceClient();
@@ -113,6 +114,58 @@ export function createServer(options: { warm?: boolean } = {}): McpServer {
         );
       }
       return { content: [{ type: "text", text: format_citation(record, args.style) }] };
+    }
+  );
+
+  const downloadRoot = options.downloadDir ?? DOWNLOAD_DIR;
+  const findAlternatives = (doi: string): Alternative[] => {
+    const found: Alternative[] = [];
+    for (const repo of verifiedRepos(null)) {
+      for (const rec of cache.peek(repo.code)?.records ?? []) {
+        if (rec.handle && rec.urls.some(u => extractDoi(u) === doi)) found.push({ repo, handle: rec.handle });
+      }
+    }
+    return found;
+  };
+  mcp.registerTool(
+    "download_pdf",
+    {
+      description:
+        "Download the PDF of a publication from a Costa Rican institutional repository into a local folder and return its path. " +
+        "Works for verified repositories and only for files the repository serves publicly; it never bypasses logins. " +
+        "Pass the repository code and the handle (or handle URL) of a record from search_academic_publications. " +
+        "If the repository only holds a link to the article, looks for an open-access copy of the same DOI, in other repositories of the cache, at the linked address, or via OpenAlex. " +
+        "Files are saved in the configured download folder, or in output_dir inside it.",
+      inputSchema: {
+        institution: z.string().min(1).describe("Repository code, e.g. \"UCR\" or \"CONARE\"."),
+        handle: z.string().min(1).describe("Handle of the record, e.g. \"20.500.14951/3427\" or its URL."),
+        output_dir: z.string().min(1).optional().describe(
+          "Subfolder of the download folder to save into, e.g. \"tesis/UCR\". Must stay inside the download folder. Defaults to the download folder itself."
+        ),
+      },
+      annotations: { readOnlyHint: false, openWorldHint: true },
+    },
+    async (args) => {
+      const [repo] = verifiedRepos([args.institution]);
+      try {
+        const dir = await resolveOutputDir(downloadRoot, args.output_dir);
+        const result = await downloadPdf(repo, normalizeHandle(args.handle), dir, findAlternatives);
+        return { content: [{ type: "text", text: JSON.stringify({ status: "ok", ...result }, null, 2) }] };
+      } catch (e) {
+        if (!(e instanceof DownloadError)) throw e;
+        return {
+          isError: true,
+          content: [{
+            type: "text",
+            text: JSON.stringify({
+              status: "error",
+              code: e.code,
+              message: e.message,
+              ...(e.externalUrl ? { external_url: e.externalUrl } : {}),
+            }, null, 2),
+          }],
+        };
+      }
     }
   );
 

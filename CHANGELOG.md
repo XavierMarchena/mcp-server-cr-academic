@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- `download_pdf`: downloads a record's PDF from CONARE, UCR, or UNED into `CR_ACADEMIC_DOWNLOAD_DIR` (default `~/cr-academic-downloads`) and returns the path, size, and SHA-256. An optional `output_dir` selects a subfolder, which must stay inside the download folder. It resolves the item through the repository REST API, enforces a 100 MiB cap, checks the `%PDF-` header, and writes atomically. Failures come back with a code such as `no_files`, `restricted`, or `not_configured`.
+- `download_pdf` follows link-only records to an open copy of the same work: another harvested record with the same DOI, the linked PDF, or an OpenAlex open-access PDF. A copy is accepted only when its text contains the DOI or most of the record's title. The result reports `via` and `source_url`.
+- `download_pdf` no longer saves link-only files when no open copy is found. Some CONARE records (11 of 40 in a sample) store a one-page PDF that only links to the article, usually by DOI. Those return `link_only` with `external_url` instead of being saved. Detection uses `unpdf` (a new runtime dependency) to read the PDF text.
+- CONARE handles such as `20.500.12337/11841` are now extracted from records, so `format_citation` and `download_pdf` work for CONARE.
+- `format_citation` and `download_pdf` accept repository URLs (for example `https://repositorio.uned.ac.cr/handle/20.500.14951/3427`) as well as bare handles.
+
 ## 0.2.0
 
 Initial npm release.
