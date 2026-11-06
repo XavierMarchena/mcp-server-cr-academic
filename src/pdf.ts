@@ -47,6 +47,7 @@ export interface PdfDownload {
 
 const LINK_ONLY_MAX_TEXT = 300;
 const URL_RE = /https?:\/\/[^\s"'<>]+/;
+const WRAPPED_URL_RE = /(https?:\/\/[^\s"'<>]*)\n(?=[^\s"'<>]+(?:\n|$))/g;
 const DOI_RE = /10\.\d{4,9}\/[^\s"'<>]+/;
 const IDENTITY_PAGES = 2;
 const TITLE_MATCH = 0.6;
@@ -65,7 +66,8 @@ export async function linkOnlyUrl(data: Buffer): Promise<string | null> {
     return null;
   }
   if (pdf.numPages !== 1) return null;
-  const { text } = await extractText(pdf, { mergePages: true });
+  const { text: raw } = await extractText(pdf, { mergePages: true });
+  const text = raw.replace(WRAPPED_URL_RE, "$1");
   const url = text.match(URL_RE);
   if (!url) return null;
   const rest = text.replace(URL_RE, "");
@@ -197,11 +199,22 @@ async function fetchPdfBytes(url: string): Promise<Buffer> {
 
 interface RecordPdf {
   title: string;
+  doi: string | null;
   data: Buffer;
   sourceUrl: string;
 }
 
-async function fetchRecordPdf(repo: Repository, handle: string): Promise<RecordPdf> {
+function recordDoi(item: { metadata?: Record<string, { value?: string }[]> }): string | null {
+  for (const field of ["dc.identifier.doi", "dc.relation"]) {
+    for (const entry of item.metadata?.[field] ?? []) {
+      const doi = extractDoi(entry.value ?? "");
+      if (doi) return doi;
+    }
+  }
+  return null;
+}
+
+async function recordItem(repo: Repository, handle: string): Promise<{ item: any; files: Bitstream[] }> {
   const api = repo.verified ? restBase(repo) : null;
   if (!api) throw new DownloadError("not_configured", `${repo.code} is not configured for downloads`);
   const timeoutMs = REQUEST_TIMEOUT_S;
@@ -209,9 +222,22 @@ async function fetchRecordPdf(repo: Repository, handle: string): Promise<RecordP
   const item = await request(`${api}/pid/find?id=${encodeURIComponent(handle)}`, "application/json", timeoutMs, r => r.json());
   const bundles = await request(`${api}/core/items/${item.uuid}/bundles`, "application/json", timeoutMs, r => r.json());
   const original = (bundles._embedded?.bundles ?? []).find((b: { name: string }) => b.name === "ORIGINAL");
-  if (!original) throw new DownloadError("no_files", "the record has no files");
+  if (!original) return { item, files: [] };
   const listing = await request(original._links.bitstreams.href, "application/json", timeoutMs, r => r.json());
-  const files: Bitstream[] = listing._embedded?.bitstreams ?? [];
+  return { item, files: listing._embedded?.bitstreams ?? [] };
+}
+
+export interface RecordFiles {
+  has_pdf: boolean;
+}
+
+export async function recordFiles(repo: Repository, handle: string): Promise<RecordFiles> {
+  const { files } = await recordItem(repo, handle);
+  return { has_pdf: pickPdf(files) !== undefined };
+}
+
+async function fetchRecordPdf(repo: Repository, handle: string): Promise<RecordPdf> {
+  const { item, files } = await recordItem(repo, handle);
   if (!files.length) throw new DownloadError("no_files", "the record has no files");
   const pdf = pickPdf(files);
   if (!pdf) {
@@ -225,7 +251,7 @@ async function fetchRecordPdf(repo: Repository, handle: string): Promise<RecordP
   if (data.subarray(0, 5).toString("latin1") !== "%PDF-") {
     throw new DownloadError("invalid_pdf", "the downloaded file does not start with a PDF header");
   }
-  return { title: String(item.name ?? ""), data, sourceUrl };
+  return { title: String(item.name ?? ""), doi: recordDoi(item), data, sourceUrl };
 }
 
 async function openAlexPdfUrls(doi: string): Promise<string[]> {
@@ -242,12 +268,12 @@ interface ResolvedPdf {
 
 async function resolveLinkedDocument(
   link: string,
+  doi: string | null,
   title: string,
   self: { code: string; handle: string },
   findAlternatives: FindAlternatives,
 ): Promise<{ resolved?: ResolvedPdf; attempts: string[] }> {
   const attempts: string[] = [];
-  const doi = extractDoi(link);
   const label = (e: unknown) => (e as Error).message;
 
   for (const alt of doi ? findAlternatives(doi) : []) {
@@ -306,9 +332,11 @@ export async function downloadPdf(
   let sourceUrl = record.sourceUrl;
   let via: DownloadVia = "record";
 
-  const link = await linkOnlyUrl(data);
-  if (link) {
-    const { resolved, attempts } = await resolveLinkedDocument(link, record.title, { code: repo.code, handle }, findAlternatives);
+  const stubLink = await linkOnlyUrl(data);
+  if (stubLink) {
+    const doi = record.doi ?? extractDoi(stubLink);
+    const link = doi ? `https://doi.org/${doi}` : stubLink;
+    const { resolved, attempts } = await resolveLinkedDocument(link, doi, record.title, { code: repo.code, handle }, findAlternatives);
     if (!resolved) {
       throw new DownloadError(
         "link_only",

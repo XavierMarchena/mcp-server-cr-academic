@@ -45,6 +45,10 @@ function text(result: unknown): string {
   return (result as { content: { text: string }[] }).content[0].text;
 }
 
+function harvestCalls(fetchMock: { mock: { calls: unknown[][] } }): number {
+  return fetchMock.mock.calls.filter(([url]) => /verb=|\/discover\/search\/objects/.test(String(url))).length;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -132,7 +136,7 @@ describe("server tools", () => {
     const payload = JSON.parse(text(result));
     expect(payload.sources.CONARE.status).toBe("ok");
     expect(payload.total_matches).toBe(2);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(harvestCalls(fetchMock)).toBe(2);
   });
 
   it("harvests a DSpace repository page by page and links to its own handle", async () => {
@@ -157,7 +161,7 @@ describe("server tools", () => {
     const payload = JSON.parse(text(result));
     expect(payload.sources.UNED.status).toBe("ok");
     expect(payload.total_matches).toBe(2);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(harvestCalls(fetchMock)).toBe(2);
     expect(payload.results.map((r: { landing_url: string }) => r.landing_url).sort()).toEqual([
       "https://repositorio.uned.ac.cr/handle/20.500.14951/1",
       "https://repositorio.uned.ac.cr/handle/20.500.14951/2",
@@ -175,7 +179,64 @@ describe("server tools", () => {
     const [a, b] = await Promise.all([call(), call()]);
     expect(JSON.parse(text(a)).total_matches).toBe(1);
     expect(JSON.parse(text(b)).total_matches).toBe(1);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(harvestCalls(fetchMock)).toBe(1);
+  });
+
+  it("reports has_pdf for each returned result, and null when the repository cannot be checked", async () => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/pid/find")) {
+        const id = new URL(url).searchParams.get("id");
+        if (id === "1234/5") return new Response(JSON.stringify({ uuid: "u1" }), { status: 200 });
+        return new Response("{}", { status: 500 });
+      }
+      if (url.endsWith("/core/items/u1/bundles")) {
+        return new Response(JSON.stringify({ _embedded: { bundles: [{ name: "ORIGINAL", _links: { bitstreams: { href: "https://repositorio.uned.ac.cr/server/api/b" } } }] } }), { status: 200 });
+      }
+      if (url.endsWith("/server/api/b")) {
+        return new Response(JSON.stringify({ _embedded: { bitstreams: [{ name: "tesis.pdf", _links: { content: { href: "https://repositorio.uned.ac.cr/c" } } }] } }), { status: 200 });
+      }
+      return new Response(OAI_RECORD, { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const result = await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "prueba", institutions: ["CONARE"] },
+    });
+    const payload = JSON.parse(text(result));
+    expect(payload.results[0].handle).toBe("1234/5");
+    expect(payload.results[0].has_pdf).toBe(true);
+  });
+
+  it("reports has_pdf false for a record without a PDF", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/pid/find")) return new Response(JSON.stringify({ uuid: "u1" }), { status: 200 });
+      if (url.endsWith("/core/items/u1/bundles")) return new Response(JSON.stringify({ _embedded: { bundles: [] } }), { status: 200 });
+      return new Response(OAI_RECORD, { status: 200 });
+    }));
+    const client = await connect();
+    const result = await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "prueba", institutions: ["CONARE"] },
+    });
+    expect(JSON.parse(text(result)).results[0].has_pdf).toBe(false);
+  });
+
+  it("reports has_pdf null when the file lookup fails, without failing the search", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      if (String(input).includes("/pid/find")) return new Response("{}", { status: 500 });
+      return new Response(OAI_RECORD, { status: 200 });
+    }));
+    const client = await connect();
+    const result = await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "prueba", institutions: ["CONARE"] },
+    });
+    const payload = JSON.parse(text(result));
+    expect(result.isError).toBeFalsy();
+    expect(payload.results[0].has_pdf).toBeNull();
   });
 
   it("downloads a record's PDF into the download folder", async () => {
@@ -290,6 +351,7 @@ describe("server tools", () => {
     });
     expect(result.isError).toBe(true);
     expect(JSON.parse(text(result))).toMatchObject({ status: "error", code: "not_found" });
+    expect((result as { structuredContent: unknown }).structuredContent).toMatchObject({ status: "error", code: "not_found" });
   });
 
   it("formats a citation for a CONARE record, whose handle has a 20.500 prefix", async () => {
