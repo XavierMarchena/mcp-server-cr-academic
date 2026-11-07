@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
+import { browserPdf, browserRequested } from "./browser.js";
 import { DOWNLOAD_TIMEOUT_S, MAX_PDF_BYTES, REQUEST_TIMEOUT_S, USER_AGENT, restBase, type Repository } from "./config.js";
+import { decodeEntities, fragmentOf, isBotWall, isOjsDownloadUrl, looksLikeHtml, minePage, searchTerms, withOjsDownload } from "./html.js";
+import { imageToPdf, probeImage } from "./imagepdf.js";
 
 export type DownloadErrorCode =
   | "outside_download_dir"
@@ -12,6 +15,10 @@ export type DownloadErrorCode =
   | "no_files"
   | "no_pdf"
   | "link_only"
+  | "stale_link"
+  | "web_article_only"
+  | "blocked_by_captcha"
+  | "external_login_required"
   | "too_large"
   | "invalid_pdf"
   | "upstream_error"
@@ -31,7 +38,7 @@ export interface Alternative {
 
 export type FindAlternatives = (doi: string) => Alternative[];
 
-export type DownloadVia = "record" | "repository" | "link" | "openalex";
+export type DownloadVia = "record" | "repository" | "link" | "openalex" | "tableau" | "figure";
 
 export interface PdfDownload {
   repo: string;
@@ -52,6 +59,12 @@ const DOI_RE = /10\.\d{4,9}\/[^\s"'<>]+/;
 const IDENTITY_PAGES = 2;
 const TITLE_MATCH = 0.6;
 const TITLE_STOPWORDS = new Set(["para", "como", "sobre", "entre", "desde", "with", "from", "that", "this", "using", "based"]);
+/** Ceilings that keep a link-only fallback from turning into an unbounded crawl. */
+const MAX_HTML_BYTES = 5 * 1024 * 1024;
+const MAX_DOCUMENT_CANDIDATES = 8;
+const MAX_SIBLING_PAGES = 3;
+const MAX_IMAGE_CANDIDATES = 3;
+const MIN_IMAGE_WIDTH = 300;
 
 export function extractDoi(url: string): string | null {
   const m = url.match(DOI_RE);
@@ -189,17 +202,11 @@ async function readCapped(resp: Response, maxBytes: number): Promise<Buffer> {
   return Buffer.concat(chunks, total);
 }
 
-async function fetchPdfBytes(url: string): Promise<Buffer> {
-  const data = await request(url, "application/pdf, */*", DOWNLOAD_TIMEOUT_S, r => readCapped(r, MAX_PDF_BYTES));
-  if (data.subarray(0, 5).toString("latin1") !== "%PDF-") {
-    throw new DownloadError("invalid_pdf", "the downloaded file does not start with a PDF header");
-  }
-  return data;
-}
-
 interface RecordPdf {
   title: string;
   doi: string | null;
+  /** Name of the bitstream, which often names the topic more precisely than the record title. */
+  name: string;
   data: Buffer;
   sourceUrl: string;
 }
@@ -229,16 +236,44 @@ async function recordItem(repo: Repository, handle: string): Promise<{ item: any
 
 export interface RecordFiles {
   has_pdf: boolean;
+  /** Present when the repository holds no files at all and the full text lives behind a login elsewhere. */
+  access?: "metadata_only";
+  external_url?: string;
+}
+
+/**
+ * UNED deposits graduation projects as metadata only: the item has no bundles, and its
+ * `dc.identifier.uri` points at an Aleph MEDIA service that answers with a patron login.
+ * Other repositories signal the same situation with any `service_type=MEDIA` link.
+ */
+function fullTextBehindLogin(item: { metadata?: Record<string, { value?: string }[]> }): string | null {
+  for (const entry of item.metadata?.["dc.identifier.uri"] ?? []) {
+    const url = String(entry.value ?? "");
+    if (/service_type=MEDIA/i.test(url) && /aleph/i.test(url)) return url;
+  }
+  return null;
 }
 
 export async function recordFiles(repo: Repository, handle: string): Promise<RecordFiles> {
-  const { files } = await recordItem(repo, handle);
-  return { has_pdf: pickPdf(files) !== undefined };
+  const { item, files } = await recordItem(repo, handle);
+  if (files.length) return { has_pdf: pickPdf(files) !== undefined };
+  const loginUrl = fullTextBehindLogin(item);
+  return loginUrl ? { has_pdf: false, access: "metadata_only", external_url: loginUrl } : { has_pdf: false };
 }
 
 async function fetchRecordPdf(repo: Repository, handle: string): Promise<RecordPdf> {
   const { item, files } = await recordItem(repo, handle);
-  if (!files.length) throw new DownloadError("no_files", "the record has no files");
+  if (!files.length) {
+    const loginUrl = fullTextBehindLogin(item);
+    if (loginUrl) {
+      throw new DownloadError(
+        "external_login_required",
+        `the repository keeps only the metadata for this record; the full text sits behind an institutional login at ${loginUrl}`,
+        loginUrl,
+      );
+    }
+    throw new DownloadError("no_files", "the record has no files");
+  }
   const pdf = pickPdf(files);
   if (!pdf) {
     throw new DownloadError("no_pdf", `the record has no PDF; its files are: ${files.map(f => f.name).join(", ")}`);
@@ -251,7 +286,7 @@ async function fetchRecordPdf(repo: Repository, handle: string): Promise<RecordP
   if (data.subarray(0, 5).toString("latin1") !== "%PDF-") {
     throw new DownloadError("invalid_pdf", "the downloaded file does not start with a PDF header");
   }
-  return { title: String(item.name ?? ""), doi: recordDoi(item), data, sourceUrl };
+  return { title: String(item.name ?? ""), doi: recordDoi(item), name: pdf.name, data, sourceUrl };
 }
 
 async function openAlexPdfUrls(doi: string): Promise<string[]> {
@@ -266,18 +301,184 @@ interface ResolvedPdf {
   sourceUrl: string;
 }
 
-async function resolveLinkedDocument(
-  link: string,
-  doi: string | null,
-  title: string,
-  self: { code: string; handle: string },
-  findAlternatives: FindAlternatives,
-): Promise<{ resolved?: ResolvedPdf; attempts: string[] }> {
+/** Why a link-only record could not be followed, when "no open copy" is not the whole story. */
+type Diagnosis = "stale_link" | "blocked_by_captcha" | "web_article_only";
+
+interface LinkContext {
+  /** The address the repository deposited, fragment included. */
+  link: string;
+  /** The address tried first: the DOI URL when the record carries one. */
+  primary: string;
+  doi: string | null;
+  title: string;
+  /** Record title plus bitstream name, used to search the linked site. */
+  keys: string[];
+  self: { code: string; handle: string };
+  findAlternatives: FindAlternatives;
+}
+
+interface ResolveOutcome {
+  resolved?: ResolvedPdf;
+  attempts: string[];
+  diagnosis?: Diagnosis;
+}
+
+type Candidate =
+  | { kind: "document"; data: Buffer }
+  | { kind: "page"; html: string }
+  | { kind: "blocked" }
+  | { kind: "failed"; error: DownloadError };
+
+type RawResult = { data: Buffer; contentType: string } | { error: DownloadError };
+
+async function fetchRaw(url: string, accept: string): Promise<RawResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_S * 1000);
+  try {
+    const resp = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: accept }, signal: controller.signal });
+    if (resp.status === 404) return { error: new DownloadError("not_found", "the repository has no item or file at this address") };
+    if (resp.status === 401 || resp.status === 403) {
+      return { error: new DownloadError("restricted", `the repository denied access (HTTP ${resp.status}); the file may require login`) };
+    }
+    if (!resp.ok) return { error: new DownloadError("upstream_error", `the repository answered HTTP ${resp.status}`) };
+    const contentType = resp.headers.get("content-type") ?? "";
+    const textual = /html|xhtml|xml|json|text\//i.test(contentType);
+    try {
+      return { data: await readCapped(resp, textual ? MAX_HTML_BYTES : MAX_PDF_BYTES), contentType };
+    } catch (e) {
+      return { error: e instanceof DownloadError ? e : new DownloadError("upstream_error", `request failed: ${(e as Error).message}`) };
+    }
+  } catch (e) {
+    return { error: e instanceof DownloadError ? e : new DownloadError("upstream_error", `request failed: ${(e as Error).message}`) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Classifies what a candidate URL answers with: the document, the page holding it, or a bot wall. */
+async function fetchCandidate(url: string): Promise<Candidate> {
+  const outcome = await fetchRaw(url, "application/pdf,text/html,*/*");
+  if ("error" in outcome) return { kind: "failed", error: outcome.error };
+  const { data, contentType } = outcome;
+  if (data.subarray(0, 5).toString("latin1") === "%PDF-") return { kind: "document", data };
+  const text = data.toString("utf8");
+  if (isBotWall(text)) return { kind: "blocked" };
+  if (looksLikeHtml(text) || /html|xhtml/i.test(contentType)) return { kind: "page", html: text };
+  return { kind: "failed", error: new DownloadError("invalid_pdf", "the downloaded file does not start with a PDF header") };
+}
+
+async function fetchImage(url: string): Promise<{ data: Buffer } | { error: string }> {
+  const outcome = await fetchRaw(url, "image/png,image/jpeg,*/*");
+  if ("error" in outcome) return { error: outcome.error.message };
+  const probe = probeImage(outcome.data);
+  if (!probe) return { error: "not a PNG or JPEG" };
+  if (!probe.supported) return { error: "unsupported image encoding" };
+  if (probe.width < MIN_IMAGE_WIDTH) return { error: `only ${probe.width}px wide` };
+  return { data: outcome.data };
+}
+
+function matchesTitle(text: string, expected: Set<string>): boolean {
+  if (!expected.size || !text.trim()) return true;
+  const found = titleWords(text);
+  let hits = 0;
+  for (const word of expected) if (found.has(word)) hits++;
+  return hits / expected.size >= TITLE_MATCH;
+}
+
+const CONTENTISH_NAME = /(graf|chart|info|figur|cuadro|tabla|evol|distrib|indicador|resultado|estadist)/i;
+
+function figureScore(url: string, expected: Set<string>): number {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 0;
+  }
+  const name = decodeURIComponent(parsed.pathname.split("/").pop() ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "");
+  let score = CONTENTISH_NAME.test(name) ? 3 : 0;
+  if (parsed.pathname.includes("/uploads/")) score += 2;
+  for (const word of expected) if (name.includes(word)) { score += 2; break; }
+  return score;
+}
+
+interface ImageCandidate {
+  url: string;
+  /** Page text the candidate came from; empty when the record's own landing page offered it. */
+  text: string;
+}
+
+function selectImages(candidates: ImageCandidate[], limit: number, title: string): ImageCandidate[] {
+  const expected = titleWords(title);
+  return candidates
+    .filter(candidate => matchesTitle(candidate.text, expected))
+    .map(candidate => ({ candidate, score: figureScore(candidate.url, expected) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(entry => entry.candidate);
+}
+
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** A DOI resolver forwards to the publisher, so it is never the site that should be searched. */
+function isDoiResolver(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname;
+    return host === "doi.org" || host.endsWith(".doi.org");
+  } catch {
+    return true;
+  }
+}
+
+/** Looks the linked site up through the WordPress REST API, which most Costa Rican repositories use. */
+async function wpSearchPages(origin: string, terms: string[], attempts: string[]): Promise<string[]> {
+  const found: string[] = [];
+  for (const type of ["pages", "posts"]) {
+    if (found.length) break;
+    const url = `${origin}/wp-json/wp/v2/${type}?search=${encodeURIComponent(terms.join(" "))}&per_page=${MAX_SIBLING_PAGES}&_fields=link`;
+    const outcome = await fetchRaw(url, "application/json");
+    if ("error" in outcome) {
+      attempts.push(`${url}: ${outcome.error.message}`);
+      continue;
+    }
+    try {
+      const rows: unknown = JSON.parse(outcome.data.toString("utf8"));
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const link = (row as { link?: unknown })?.link;
+        if (typeof link === "string" && !found.includes(link)) found.push(link);
+      }
+    } catch (e) {
+      attempts.push(`${url}: ${(e as Error).message}`);
+    }
+  }
+  return found;
+}
+
+/** Maps `public.tableau.com/static/images/…` back to the interactive view a browser could print. */
+function tableauViewUrl(staticUrl: string): string | null {
+  const match = staticUrl.match(/\/static\/images\/[^/]+\/(.+?)\/[^/]+\/\d+(?:_rss)?\.png$/i);
+  return match ? `https://public.tableau.com/views/${match[1]}` : null;
+}
+
+async function resolveLinkedDocument(ctx: LinkContext): Promise<ResolveOutcome> {
   const attempts: string[] = [];
   const label = (e: unknown) => (e as Error).message;
+  const note = (url: string, message: string) => attempts.push(`${url}: ${message}`);
+  let blocked = false;
+  let staleAnchor = false;
+  let attemptedFigure = false;
 
-  for (const alt of doi ? findAlternatives(doi) : []) {
-    if (alt.repo.code === self.code && alt.handle === self.handle) continue;
+  // 1) Another harvested record may hold the real file for the same DOI.
+  for (const alt of ctx.doi ? ctx.findAlternatives(ctx.doi) : []) {
+    if (alt.repo.code === ctx.self.code && alt.handle === ctx.self.handle) continue;
     const name = `${alt.repo.code} ${alt.handle}`;
     try {
       const copy = await fetchRecordPdf(alt.repo, alt.handle);
@@ -290,36 +491,143 @@ async function resolveLinkedDocument(
     }
   }
 
-  const candidates: { url: string; via: DownloadVia }[] = [{ url: link, via: "link" }];
-  if (doi) {
+  const queue: { url: string; via: DownloadVia }[] = [{ url: ctx.primary, via: "link" }];
+  if (ctx.link !== ctx.primary) queue.push({ url: ctx.link, via: "link" });
+  if (ctx.doi) {
     try {
-      for (const url of await openAlexPdfUrls(doi)) candidates.push({ url, via: "openalex" });
+      for (const url of await openAlexPdfUrls(ctx.doi)) queue.push({ url, via: "openalex" });
     } catch (e) {
       attempts.push(`openalex: ${label(e)}`);
     }
   }
 
   const seen = new Set<string>();
-  for (const { url, via } of candidates) {
+  const visited: string[] = [];
+  const tableau: ImageCandidate[] = [];
+  const figures: ImageCandidate[] = [];
+  let searchedSite = false;
+
+  // 2) The linked page may be a hub whose section was moved or rebuilt. Search the same site
+  //    for pages about this record and mine those instead; every asset found there is checked
+  //    against the record title so a neighbouring dashboard is never taken for this one.
+  const searchLinkedSite = async (): Promise<void> => {
+    const terms = searchTerms(ctx.keys);
+    const origin = originOf(ctx.link);
+    if (!visited.length || !origin || !terms.length || isDoiResolver(origin)) return;
+    for (const sibling of (await wpSearchPages(origin, terms, attempts)).slice(0, MAX_SIBLING_PAGES)) {
+      if (seen.has(sibling)) continue;
+      seen.add(sibling);
+      const outcome = await fetchCandidate(sibling);
+      if (outcome.kind === "blocked") {
+        blocked = true;
+        note(sibling, "answers with a bot-protection challenge");
+        continue;
+      }
+      if (outcome.kind !== "page") {
+        note(sibling, outcome.kind === "failed" ? label(outcome.error) : "holds a document that is not this record");
+        continue;
+      }
+      const assets = minePage(outcome.html, sibling);
+      const gate = `${assets.title} ${assets.text} ${fragmentOf(ctx.link) ?? ""}`.trim();
+      for (const pdf of assets.pdfs) queue.push({ url: pdf, via: "link" });
+      for (const render of assets.tableau) if (!tableau.some(t => t.url === render)) tableau.push({ url: render, text: gate });
+      for (const image of assets.images) if (!figures.some(f => f.url === image)) figures.push({ url: image, text: gate });
+      visited.push(sibling);
+    }
+  };
+
+  while (queue.length && seen.size < MAX_DOCUMENT_CANDIDATES) {
+    const { url, via } = queue.shift()!;
     if (seen.has(url)) continue;
     seen.add(url);
-    try {
-      const data = await fetchPdfBytes(url);
-      if (await linkOnlyUrl(data)) {
-        attempts.push(`${url}: also a link page`);
+
+    const outcome = await fetchCandidate(url);
+    if (outcome.kind === "failed") {
+      note(url, label(outcome.error));
+      continue;
+    }
+    if (outcome.kind === "blocked") {
+      blocked = true;
+      note(url, "answers with a bot-protection challenge");
+      if (isOjsDownloadUrl(url)) queue.unshift({ url: withOjsDownload(url), via });
+      continue;
+    }
+    if (outcome.kind === "document") {
+      if (await linkOnlyUrl(outcome.data)) {
+        note(url, "also a link page");
         continue;
       }
-      if (!(await isSameDocument(data, doi, title))) {
-        attempts.push(`${url}: a different document`);
+      if (!(await isSameDocument(outcome.data, ctx.doi, ctx.title))) {
+        note(url, "a different document");
         continue;
       }
-      return { resolved: { data, via, sourceUrl: url }, attempts };
-    } catch (e) {
-      attempts.push(`${url}: ${label(e)}`);
+      return { resolved: { data: outcome.data, via, sourceUrl: url }, attempts };
+    }
+
+    const assets = minePage(outcome.html, url);
+    visited.push(url);
+    const fragment = fragmentOf(url);
+    if (fragment && !decodeEntities(outcome.html).includes(fragment)) {
+      staleAnchor = true;
+      note(url, `the linked section #${fragment} is no longer on the page`);
+    }
+    if (!assets.pdfs.length) note(url, "a page that lists no document");
+    for (const pdf of assets.pdfs) queue.push({ url: pdf, via });
+    for (const render of assets.tableau) if (!tableau.some(t => t.url === render)) tableau.push({ url: render, text: "" });
+    for (const image of assets.images) if (!figures.some(f => f.url === image)) figures.push({ url: image, text: "" });
+
+    if (!queue.length && !searchedSite) {
+      searchedSite = true;
+      await searchLinkedSite();
     }
   }
-  return { attempts };
+
+  // 3) A dashboard render or a figure from the article beats returning nothing at all.
+  for (const candidate of selectImages(tableau, MAX_IMAGE_CANDIDATES, ctx.title)) {
+    const fetched = await fetchImage(candidate.url);
+    if ("error" in fetched) {
+      note(candidate.url, fetched.error);
+      continue;
+    }
+    try {
+      return { resolved: { data: imageToPdf([fetched.data]), via: "tableau", sourceUrl: candidate.url }, attempts };
+    } catch (e) {
+      note(candidate.url, label(e));
+    }
+  }
+  for (const candidate of selectImages(figures, MAX_IMAGE_CANDIDATES, ctx.title)) {
+    attemptedFigure = true;
+    const fetched = await fetchImage(candidate.url);
+    if ("error" in fetched) {
+      note(candidate.url, fetched.error);
+      continue;
+    }
+    try {
+      return { resolved: { data: imageToPdf([fetched.data]), via: "figure", sourceUrl: candidate.url }, attempts };
+    } catch (e) {
+      note(candidate.url, label(e));
+    }
+  }
+
+  // 4) When a browser is opted in, let it render the page a plain fetch could not read.
+  if (browserRequested()) {
+    const renderable = [ctx.link, ...tableau.map(t => tableauViewUrl(t.url))].filter((u): u is string => typeof u === "string");
+    for (const target of renderable) {
+      const printed = await browserPdf(target);
+      if (printed) return { resolved: { data: printed, via: "link", sourceUrl: target }, attempts };
+      note(target, "no configured browser could render it");
+    }
+  }
+
+  const diagnosis: Diagnosis | undefined = staleAnchor ? "stale_link" : blocked ? "blocked_by_captcha" : attemptedFigure ? "web_article_only" : undefined;
+  return { attempts, diagnosis };
 }
+
+const DIAGNOSIS_TEXT: Record<Diagnosis, string> = {
+  stale_link: "The linked section is no longer on that page, so there is nothing to fetch there.",
+  blocked_by_captcha: "The linked site answers with a bot-protection challenge instead of the document.",
+  web_article_only: "The linked address is a web page rather than a document, and it offers no file to download.",
+};
 
 export async function downloadPdf(
   repo: Repository,
@@ -336,12 +644,21 @@ export async function downloadPdf(
   if (stubLink) {
     const doi = record.doi ?? extractDoi(stubLink);
     const link = doi ? `https://doi.org/${doi}` : stubLink;
-    const { resolved, attempts } = await resolveLinkedDocument(link, doi, record.title, { code: repo.code, handle }, findAlternatives);
+    const { resolved, attempts, diagnosis } = await resolveLinkedDocument({
+      link: stubLink,
+      primary: link,
+      doi,
+      title: record.title,
+      keys: [record.name, record.title],
+      self: { code: repo.code, handle },
+      findAlternatives,
+    });
     if (!resolved) {
+      const detail = diagnosis ? `${DIAGNOSIS_TEXT[diagnosis]} ` : "No open copy was found. ";
       throw new DownloadError(
-        "link_only",
+        diagnosis ?? "link_only",
         `the repository holds a one-page link to the document, not the document itself; the content is at ${link}. ` +
-          `No open copy was found. Tried: ${attempts.join("; ") || "nothing"}`,
+          `${detail}Tried: ${attempts.join("; ") || "nothing"}`,
         link,
       );
     }

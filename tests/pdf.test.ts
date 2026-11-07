@@ -3,8 +3,9 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { mkdir, symlink } from "node:fs/promises";
-import { downloadPdf, DownloadError, fileNameFor, linkOnlyUrl, pickPdf, resolveOutputDir } from "../src/pdf.js";
+import { downloadPdf, DownloadError, fileNameFor, linkOnlyUrl, pickPdf, recordFiles, resolveOutputDir } from "../src/pdf.js";
 import { REPOSITORIES, MAX_PDF_BYTES, restBase } from "../src/config.js";
+import { makeJpeg, makePng } from "./helpers.js";
 
 const ucr = REPOSITORIES.UCR;
 const PDF = Buffer.from("%PDF-1.4\n% test file\n%%EOF\n");
@@ -34,6 +35,7 @@ interface Scenario {
   content?: Buffer;
   contentStatus?: number;
   contentHeaders?: Record<string, string>;
+  metadata?: Record<string, { value: string }[]>;
 }
 
 function stubRepository(s: Scenario = {}) {
@@ -41,7 +43,9 @@ function stubRepository(s: Scenario = {}) {
   const fetchMock = vi.fn(async (input: string | URL) => {
     const url = String(input);
     if (url.includes("/pid/find")) {
-      return s.pid === undefined ? json({ uuid: "item-1", name: "Tesis de prueba", handle: "123456789/28901" }) : json({}, s.pid);
+      return s.pid === undefined
+        ? json({ uuid: "item-1", name: "Tesis de prueba", handle: "123456789/28901", ...(s.metadata ? { metadata: s.metadata } : {}) })
+        : json({}, s.pid);
     }
     if (url.endsWith("/core/items/item-1/bundles")) {
       const bundles = files === "no-bundle" ? [] : [{ name: "ORIGINAL", _links: { bitstreams: { href: "https://repo.test/bundles/b1/bitstreams" } } }];
@@ -105,6 +109,21 @@ describe("downloadPdf", () => {
   it("reports a record without any files", async () => {
     stubRepository({ files: "no-bundle" });
     expect(await codeOf(downloadPdf(ucr, "123456789/28901", dir))).toBe("no_files");
+  });
+
+  it("points at the institutional login when the repository holds only metadata", async () => {
+    const login = "https://aleph23.uned.ac.cr/F?func=find-b&find_code=SRW&request=abc&service_type=MEDIA";
+    stubRepository({ files: "no-bundle", metadata: { "dc.identifier.uri": [{ value: login }] } });
+    const error = await downloadPdf(ucr, "123456789/28901", dir).catch(e => e as DownloadError);
+    expect(error.code).toBe("external_login_required");
+    expect(error.externalUrl).toBe(login);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("reports metadata-only records in search results without inventing a file", async () => {
+    const login = "https://aleph23.uned.ac.cr/F?func=find-b&find_code=SRW&request=abc&service_type=MEDIA";
+    stubRepository({ files: "no-bundle", metadata: { "dc.identifier.uri": [{ value: login }] } });
+    expect(await recordFiles(ucr, "123456789/28901")).toEqual({ has_pdf: false, access: "metadata_only", external_url: login });
   });
 
   it("reports a record whose files include no PDF", async () => {
@@ -357,6 +376,101 @@ describe("resolving a link-only record", () => {
     expect(error.code).toBe("link_only");
     expect(error.message).toContain("No open copy was found");
     expect(error.message).toContain("openalex");
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("follows a Tableau dashboard the linked page offers", async () => {
+    const render = "https://public.tableau.com/static/images/ma/matricula_final/presentacion/1_rss.png";
+    const hub = "https://siesue.test/estadisticas/#grafico-matricula-2021-2025";
+    serve({
+      ...selfRoutes(makePdf([`Enlace para consultar el contenido ${hub}`])),
+      [hub]: {
+        body:
+          `<html><head><title>Estadísticas</title></head><body>` +
+          `<meta name="og:image" content="https:&#047;&#047;public.tableau.com&#047;static&#047;images&#047;ma&#047;matricula_final&#047;presentacion&#047;1_rss.png">` +
+          `</body></html>`,
+        type: "text/html",
+      },
+      [render]: { body: makePng({ width: 900, height: 500 }), type: "image/png" },
+    });
+    const r = await downloadPdf(ucr, SELF, dir);
+    expect(r.via).toBe("tableau");
+    expect(r.source_url).toBe(render);
+    expect(Buffer.from(await readFile(r.path)).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+  });
+
+  it("takes the figure of a linked article that has no document", async () => {
+    const figure = "https://estadonacion.test/wp-content/uploads/2022/09/grafico_EE.jpg";
+    serve({
+      ...selfRoutes(makePdf(["Enlace para consultar el contenido https://estadonacion.test/logramos/"])),
+      "https://estadonacion.test/logramos/": {
+        body:
+          `<html><head><title>Logramos</title></head><body><article>` +
+          `<img src="/wp-content/uploads/2022/09/grafico_EE.jpg" alt="Distribución por categoría">` +
+          `</article></body></html>`,
+        type: "text/html",
+      },
+      [figure]: { body: makeJpeg(1200, 800), type: "image/jpeg" },
+    });
+    const r = await downloadPdf(ucr, SELF, dir);
+    expect(r.via).toBe("figure");
+    expect(r.source_url).toBe(figure);
+    expect(Buffer.from(await readFile(r.path)).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+  });
+
+  it("reports a linked article whose figures are too small to be worth keeping", async () => {
+    serve({
+      ...selfRoutes(makePdf(["Enlace para consultar el contenido https://estadonacion.test/logramos/"])),
+      "https://estadonacion.test/logramos/": {
+        body: `<html><head><title>Logramos</title></head><body><img src="/wp-content/uploads/2022/09/grafico_EE.jpg"></body></html>`,
+        type: "text/html",
+      },
+      "https://estadonacion.test/wp-content/uploads/2022/09/grafico_EE.jpg": { body: makeJpeg(120, 80), type: "image/jpeg" },
+    });
+    const error = await downloadPdf(ucr, SELF, dir).catch(e => e as DownloadError);
+    expect(error.code).toBe("web_article_only");
+    expect(error.externalUrl).toBe("https://estadonacion.test/logramos/");
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("asks an Open Journal Systems download for the file itself", async () => {
+    const landing = "https://doi.org/10.15359/ru.36-1.3";
+    const galley = "https://revistas.test/index.php/rev/article/download/15053/22220";
+    const article = makePdf([`${TITLE}. Resumen ${DOI}`, "Segunda página con el texto completo del artículo."]);
+    serve({
+      ...selfRoutes(makePdf([`Enlace para consultar el contenido ${landing}`])),
+      [landing]: { body: `<html><head><title>Artículo</title></head><body><a href="${galley}">PDF</a></body></html>`, type: "text/html" },
+      [galley]: { body: "<html><head><title>Attention</title></head><body>support ID is BOT-CGT-16452133683564771095</body></html>", type: "text/html" },
+      [`${galley}?download=1`]: { body: article, type: "application/pdf" },
+    });
+    const r = await downloadPdf(ucr, SELF, dir);
+    expect(r.via).toBe("link");
+    expect(r.source_url).toBe(`${galley}?download=1`);
+    expect(Buffer.from(await readFile(r.path))).toEqual(article);
+  });
+
+  it("reports a linked address that only ever answers with a bot challenge", async () => {
+    const target = "https://revistas.test/index.php/rev/article/view/99";
+    serve({
+      ...selfRoutes(makePdf([`Enlace para consultar el contenido ${target}`])),
+      [target]: { body: "<html><head><title>Attention</title></head><body>support ID is BOT-CGT-16452133683564771095</body></html>", type: "text/html" },
+    });
+    const error = await downloadPdf(ucr, SELF, dir).catch(e => e as DownloadError);
+    expect(error.code).toBe("blocked_by_captcha");
+    expect(error.externalUrl).toBe(target);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("reports a linked section the page no longer has", async () => {
+    const hub = "https://siesue.test/estadisticas/#grafico-matricula-2021-2025";
+    serve({
+      ...selfRoutes(makePdf([`Enlace para consultar el contenido ${hub}`])),
+      [hub]: { body: "<html><head><title>Estadísticas</title></head><body><h1>Sección retirada</h1></body></html>", type: "text/html" },
+    });
+    const error = await downloadPdf(ucr, SELF, dir).catch(e => e as DownloadError);
+    expect(error.code).toBe("stale_link");
+    expect(error.externalUrl).toBe(hub);
+    expect(error.message).toContain("no longer on the page");
     expect(await readdir(dir)).toEqual([]);
   });
 });

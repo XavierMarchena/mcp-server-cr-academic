@@ -13,7 +13,10 @@ All notable changes to this project are documented here. This project follows [S
 - HTTP requests to repositories retry up to five times with growing pauses on dropped connections, HTTP 429, and HTTP 5xx responses. Repositories such as UNA reset connections during long harvests.
 - `download_pdf` returns structured fields (`status`, `code`, `message`, `external_url`, `path`, ...) through `structuredContent`, so clients no longer need to parse the JSON text.
 - `search_academic_publications` adds `has_pdf` to each returned result (`true`, `false`, or `null` when the repository could not be checked). The check runs only on returned results and is cached for the cache TTL.
-
+- `search_academic_publications` also reports `access: "metadata_only"` plus `external_url` for records the repository holds as metadata only (UNED graduation projects).
+- `download_pdf` now follows link-only records further than before: it mines the linked page for documents, renders Tableau dashboards through their static-image CDN, and falls back to a figure from a plain web article. New failure codes `stale_link`, `web_article_only`, `blocked_by_captcha` and `external_login_required` say why a link could not be followed, each carrying `external_url`.
+- `download_pdf` retries an Open Journal Systems download with `?download=1` when the plain URL hits the bot wall, which is what blocked the UNA `uniciencia` articles.
+- `CR_ACADEMIC_BROWSER=playwright|puppeteer` optionally renders the linked page in a headless browser as a last resort. No browser package is installed by default.
 ## 0.2.0
 
 Initial npm release.
