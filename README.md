@@ -18,6 +18,8 @@ Searches harvested records. Every word in `query` must appear in the title, crea
 
 Matching uses the words that remain after dropping common Spanish and English stopwords, and document-type words such as "tesis" or "artículo". For example, "La tesis de Paola Aguero con el acta de los nublados" searches for `paola`, `aguero`, `acta`, and `nublados`. Every remaining word must match. The response includes `terms`, which lists the words used, and `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, or failed with an error.
 
+Each result carries `has_pdf` (`true`, `false`, or `null` when the repository could not be checked). Records the repository holds as metadata only (UNED graduation projects) also carry `access: "metadata_only"` and `external_url`, pointing at the institutional login where the full text lives. For CONARE, `has_pdf: true` can still be a link-only file; `download_pdf` reports that case.
+
 ### `format_citation`
 
 Formats a citation for a record returned by a previous search. The record is looked up by handle in the cached results, so run a search first.
@@ -49,12 +51,20 @@ Each download is capped at 100 MiB, checked for a `%PDF-` header, and written at
 | `no_files` | The record has no files attached (UNED records currently do not). |
 | `no_pdf` | The record has files, but none is a PDF. The message lists them. |
 | `link_only` | The repository's PDF is a one-page link to the document (common for CONARE), and no open copy of the article could be found. Nothing is saved. The response includes `external_url` (the address the file points to, usually a DOI) and `message` lists what was tried. |
+| `stale_link` | The repository's PDF links to a section of a web page that no longer exists there. Nothing is saved; `external_url` is the linked address. |
+| `web_article_only` | The repository's PDF links to a web article that offers no document to download. Nothing is saved; `external_url` is the linked address. |
+| `blocked_by_captcha` | The linked site answers automated requests with a bot-protection challenge, so the document could not be fetched. Nothing is saved; `external_url` is the linked address. |
+| `external_login_required` | The repository holds only metadata for the record, and the full text lives behind an institutional login (this is how UNED stores graduation projects). `external_url` is the login address. |
 
 When the repository only links to the article, `download_pdf` looks for an open copy in this order, and accepts the first one that is a real PDF of the same work:
 
 1. Another record with the same DOI in the harvested repositories (`via: "repository"`).
 2. The linked address, if it is itself a PDF (`via: "link"`).
 3. Open-access PDF locations for the DOI from [OpenAlex](https://openalex.org) (`via: "openalex"`).
+4. Documents the linked page itself points to, such as a journal's galley download (`via: "link"`).
+5. A Tableau dashboard render the linked page embeds (`via: "tableau"`).
+6. A figure from the linked web article, when the linked address is a plain web page (`via: "figure"`).
+7. As a last resort, when `CR_ACADEMIC_BROWSER` is set and a browser package is installed, a headless rendering of the linked page (`via: "link"`).
 
 A copy counts as the same work when its text contains the DOI, or when most of the record's title words appear in its first two pages. Paywalled and login-protected files are never fetched around, and sites that refuse automated access (such as HTTP 403) are reported as failed attempts.
 
@@ -89,6 +99,7 @@ Set these environment variables in your client's `env` or `environment` block. A
 | `MAX_HARVEST_PAGES` | `300` | Maximum OAI-PMH pages per repository per harvest (100 records per page). |
 | `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.2.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
 | `CR_ACADEMIC_DOWNLOAD_DIR` | `~/cr-academic-downloads` | Root folder for `download_pdf`. Clients can choose only a subfolder with `output_dir`; paths that resolve outside this folder, including through links, are refused. |
+| `CR_ACADEMIC_BROWSER` | unset | Optional headless browser for link-only records that sit behind a JavaScript challenge. Set to `playwright` or `puppeteer` to enable it; the package must be installed separately, so the default install stays dependency-free. Used only as a last resort. |
 
 Harvested records are cached in memory until `CACHE_TTL` expires.
 

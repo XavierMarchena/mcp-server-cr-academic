@@ -76,7 +76,8 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
         "Matches every query word against title, creators, abstract and subjects, accent-insensitive. " +
         "Returns matches sorted by publication year, newest first, among the harvested records, with handles and landing URLs. " +
         "Each returned result has has_pdf: true or false when the repository was checked, or null when it could not be checked. " +
-        "For CONARE, has_pdf true can still be a link-only file; download_pdf reports that case.",
+        "For CONARE, has_pdf true can still be a link-only file; download_pdf reports that case. " +
+        "Records the repository holds as metadata only also carry access: \"metadata_only\" and the external_url where the full text lives.",
       inputSchema: {
         query: z.string().min(1).describe("Free-text search. Every word must appear in the record (case and accent insensitive)."),
         institutions: z.array(z.string()).optional().describe("Repository codes to search, e.g. [\"CONARE\", \"UNED\"]. Defaults to all verified repositories."),
@@ -95,7 +96,11 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
       const results = await Promise.all(hits.slice(0, args.max_results).map(async rec => {
         const repo = REPOSITORIES[rec.repo];
         const files = repo && rec.handle ? await filesOf(repo, rec.handle) : null;
-        return { ...rec, has_pdf: files ? files.has_pdf : null };
+        return {
+          ...rec,
+          has_pdf: files ? files.has_pdf : null,
+          ...(files?.access ? { access: files.access, external_url: files.external_url } : {}),
+        };
       }));
       const payload = {
         query: args.query,
@@ -157,6 +162,9 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
         "Works for verified repositories and only for files the repository serves publicly; it never bypasses logins. " +
         "Pass the repository code and the handle (or handle URL) of a record from search_academic_publications. " +
         "If the repository only holds a link to the article, looks for an open-access copy of the same DOI, in other repositories of the cache, at the linked address, or via OpenAlex. " +
+        "When the linked address is a web page, the assets it offers are followed too: documents it links to, a Tableau dashboard render, or a figure from a plain article. " +
+        "Failures carry a specific code (link_only, stale_link, web_article_only, blocked_by_captcha, external_login_required) plus external_url, " +
+        "so a stale or protected link can be distinguished from a record the repository never held a file for. " +
         "Files are saved in the configured download folder, or in output_dir inside it.",
       inputSchema: {
         institution: z.string().min(1).describe("Repository code, e.g. \"UCR\" or \"CONARE\"."),
@@ -174,7 +182,7 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
         file_name: z.string().optional(),
         bytes: z.number().optional(),
         sha256: z.string().optional(),
-        via: z.enum(["record", "repository", "link", "openalex"]).optional(),
+        via: z.enum(["record", "repository", "link", "openalex", "tableau", "figure"]).optional(),
         source_url: z.string().optional(),
         code: z.string().optional(),
         message: z.string().optional(),
