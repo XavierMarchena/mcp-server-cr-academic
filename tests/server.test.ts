@@ -156,7 +156,7 @@ describe("server tools", () => {
     const client = await connect();
     const result = await client.callTool({
       name: "search_academic_publications",
-      arguments: { query: "prueba", institutions: ["UNED"] },
+      arguments: { query: "prueba", institutions: ["UNED"], downloadable: false },
     });
     const payload = JSON.parse(text(result));
     expect(payload.sources.UNED.status).toBe("ok");

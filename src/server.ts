@@ -84,6 +84,9 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
         date_from: z.number().int().optional().describe("Earliest publication year, inclusive."),
         date_to: z.number().int().optional().describe("Latest publication year, inclusive."),
         max_results: z.number().int().min(1).max(20).default(10).describe("Maximum number of results to return (1-20)."),
+        downloadable: z.boolean().optional().describe(
+          "When true, only return records that have a downloadable file. For UNED this defaults to true, because UNED stores graduation projects as metadata only behind an institutional login; set false to include them."
+        ),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -92,7 +95,16 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
       if (!terms.length) throw new Error("query must contain at least one word");
       const repos = verifiedRepos(args.institutions);
       const { records, sources } = await collect(repos);
-      const hits = searchRecords(records, { terms, date_from: args.date_from, date_to: args.date_to });
+      // UNED stores graduation projects as metadata only behind a login; default to downloadable records there.
+      const downloadable = args.downloadable === undefined
+        ? (repos.length === 1 && repos[0].code === "UNED" ? true : undefined)
+        : args.downloadable;
+      let hits = searchRecords(records, { terms, date_from: args.date_from, date_to: args.date_to });
+      if (downloadable) {
+        if (repos.some(r => r.code === "UNED")) {
+          hits = hits.filter(rec => rec.repo !== "UNED" || !rec.type || rec.type === "Colección General");
+        }
+      }
       const results = await Promise.all(hits.slice(0, args.max_results).map(async rec => {
         const repo = REPOSITORIES[rec.repo];
         const files = repo && rec.handle ? await filesOf(repo, rec.handle) : null;

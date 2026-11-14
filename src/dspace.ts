@@ -38,6 +38,7 @@ export function parseItem(item: DSpaceItem, repo: Repository): Record | null {
     subjects: vals("dc.subject"),
     rights: first("dc.rights"),
     language: first("dc.language.iso"),
+    type: first("dc.type"),
     urls,
     host: repo.host,
   });
