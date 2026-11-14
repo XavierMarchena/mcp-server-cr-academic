@@ -59,7 +59,7 @@ const DOI_RE = /10\.\d{4,9}\/[^\s"'<>]+/;
 const IDENTITY_PAGES = 2;
 const TITLE_MATCH = 0.6;
 const TITLE_STOPWORDS = new Set(["para", "como", "sobre", "entre", "desde", "with", "from", "that", "this", "using", "based"]);
-/** Ceilings that keep a link-only fallback from turning into an unbounded crawl. */
+const BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_DOCUMENT_CANDIDATES = 8;
 const MAX_SIBLING_PAGES = 3;
@@ -331,11 +331,11 @@ type Candidate =
 
 type RawResult = { data: Buffer; contentType: string } | { error: DownloadError };
 
-async function fetchRaw(url: string, accept: string): Promise<RawResult> {
+async function fetchRaw(url: string, accept: string, ua: string = USER_AGENT): Promise<RawResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_S * 1000);
   try {
-    const resp = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: accept }, signal: controller.signal });
+    const resp = await fetch(url, { headers: { "User-Agent": ua, Accept: accept }, signal: controller.signal });
     if (resp.status === 404) return { error: new DownloadError("not_found", "the repository has no item or file at this address") };
     if (resp.status === 401 || resp.status === 403) {
       return { error: new DownloadError("restricted", `the repository denied access (HTTP ${resp.status}); the file may require login`) };
@@ -344,7 +344,14 @@ async function fetchRaw(url: string, accept: string): Promise<RawResult> {
     const contentType = resp.headers.get("content-type") ?? "";
     const textual = /html|xhtml|xml|json|text\//i.test(contentType);
     try {
-      return { data: await readCapped(resp, textual ? MAX_HTML_BYTES : MAX_PDF_BYTES), contentType };
+      const data = await readCapped(resp, textual ? MAX_HTML_BYTES : MAX_PDF_BYTES);
+      // Some hosts (e.g. Open Journal Systems) answer the configured User-Agent with a
+      // bot-protection challenge but serve the file to a browser. Retry once with one.
+      if (ua === USER_AGENT && textual) {
+        const text = data.toString("utf8");
+        if (isBotWall(text)) return fetchRaw(url, accept, BROWSER_USER_AGENT);
+      }
+      return { data, contentType };
     } catch (e) {
       return { error: e instanceof DownloadError ? e : new DownloadError("upstream_error", `request failed: ${(e as Error).message}`) };
     }

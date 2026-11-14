@@ -23,6 +23,8 @@ export interface Record {
   language: string | null;
   urls: string[];
   host?: string | null;
+  /** Document type as stored by the repository, e.g. "Colección General" or "Proyecto fin de carrera". */
+  type?: string | null;
   landing_url: string | null;
   search_text(): string;
 }
@@ -93,6 +95,7 @@ export function parseRecord(el: any, repo_code: string): Record | null {
     subjects: all_("subject"),
     rights: first("rights"),
     language: first("language"),
+    type: first("type"),
     urls,
     host: REPOSITORIES[repo_code]?.host ?? null,
   });
