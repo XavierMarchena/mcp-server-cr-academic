@@ -22,6 +22,8 @@ export interface Repository {
   base: string | null;
   host: string | null;
   verified: boolean;
+  /** Set when a repository is switched off; the text is reported to clients instead of harvesting. */
+  disabledReason?: string;
 }
 
 export function restBase(repo: Repository): string | null {
@@ -35,5 +37,13 @@ export const REPOSITORIES: Record<string, Repository> = {
   UCR: { code: "UCR", name: "Universidad de Costa Rica (Repositorio SIBDI-UCR)", harvest: "oai", base: "https://repositorio.sibdi.ucr.ac.cr/server/oai/request", host: "repositorio.sibdi.ucr.ac.cr", verified: true },
   UNA: { code: "UNA", name: "Universidad Nacional", harvest: "oai", base: "https://repositorio.una.ac.cr/server/oai/request", host: "repositorio.una.ac.cr", verified: true },
   TEC: { code: "TEC", name: "Instituto Tecnológico de Costa Rica", harvest: "oai", base: "https://repositoriotec.tec.ac.cr/server/oai/request", host: "repositoriotec.tec.ac.cr", verified: true },
-  UNED: { code: "UNED", name: "Universidad Estatal a Distancia", harvest: "dspace", base: "https://repositorio.uned.ac.cr/server/api", host: "repositorio.uned.ac.cr", verified: true },
+  UNED: {
+    code: "UNED",
+    name: "Universidad Estatal a Distancia",
+    harvest: "dspace",
+    base: "https://repositorio.uned.ac.cr/server/api",
+    host: "repositorio.uned.ac.cr",
+    verified: false,
+    disabledReason: "the repository does not answer over HTTPS (connections time out), so nothing can be harvested or downloaded",
+  },
 };

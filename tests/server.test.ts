@@ -156,16 +156,12 @@ describe("server tools", () => {
     const client = await connect();
     const result = await client.callTool({
       name: "search_academic_publications",
-      arguments: { query: "prueba", institutions: ["UNED"], downloadable: false },
+      arguments: { query: "prueba", institutions: ["UNED"] },
     });
     const payload = JSON.parse(text(result));
-    expect(payload.sources.UNED.status).toBe("ok");
-    expect(payload.total_matches).toBe(2);
-    expect(harvestCalls(fetchMock)).toBe(2);
-    expect(payload.results.map((r: { landing_url: string }) => r.landing_url).sort()).toEqual([
-      "https://repositorio.uned.ac.cr/handle/20.500.14951/1",
-      "https://repositorio.uned.ac.cr/handle/20.500.14951/2",
-    ]);
+    expect(payload.sources.UNED.status).toMatch(/^disabled: /);
+    expect(payload.total_matches).toBe(0);
+    expect(harvestCalls(fetchMock)).toBe(0);
   });
 
   it("shares one harvest between concurrent searches of the same repository", async () => {
@@ -257,17 +253,32 @@ describe("server tools", () => {
       const client = await connect(dir);
       const result = await client.callTool({
         name: "download_pdf",
-        arguments: { institution: "UNED", handle: "https://repositorio.uned.ac.cr/handle/20.500.14951/3427" },
+        arguments: { institution: "CONARE", handle: "https://repositorio.conare.ac.cr/handle/20.500.14951/3427" },
       });
       expect(result.isError).toBeFalsy();
       const payload = JSON.parse(text(result));
       expect(payload.status).toBe("ok");
-      expect(payload.path).toBe(join(dir, "UNED_20.500.14951_3427.pdf"));
+      expect(payload.path).toBe(join(dir, "CONARE_20.500.14951_3427.pdf"));
       expect(payload.bytes).toBe(pdf.length);
       expect(Buffer.from(await readFile(payload.path))).toEqual(pdf);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("refuses downloads from the disabled UNED repository without contacting it", async () => {
+    const fetchMock = vi.fn(async () => new Response("unused", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const result = await client.callTool({
+      name: "download_pdf",
+      arguments: { institution: "UNED", handle: "20.500.14951/3427" },
+    });
+    expect(result.isError).toBe(true);
+    const payload = JSON.parse(text(result));
+    expect(payload.code).toBe("not_configured");
+    expect(payload.message).toMatch(/UNED is disabled/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("saves into a subfolder of the download folder when output_dir is given", async () => {
@@ -284,10 +295,10 @@ describe("server tools", () => {
       const client = await connect(dir);
       const result = await client.callTool({
         name: "download_pdf",
-        arguments: { institution: "UNED", handle: "20.500.14951/3427", output_dir: "tesis/UNED" },
+        arguments: { institution: "CONARE", handle: "20.500.14951/3427", output_dir: "tesis/CONARE" },
       });
       const payload = JSON.parse(text(result));
-      expect(payload.path).toBe(join(dir, "tesis", "UNED", "UNED_20.500.14951_3427.pdf"));
+      expect(payload.path).toBe(join(dir, "tesis", "CONARE", "CONARE_20.500.14951_3427.pdf"));
       expect(Buffer.from(await readFile(payload.path))).toEqual(pdf);
     } finally {
       await rm(dir, { recursive: true, force: true });
