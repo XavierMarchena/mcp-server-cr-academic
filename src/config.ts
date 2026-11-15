@@ -10,6 +10,8 @@ export const REQUEST_TIMEOUT_S = 20.0;
 export const DOWNLOAD_DIR = process.env.CR_ACADEMIC_DOWNLOAD_DIR || join(homedir(), "cr-academic-downloads");
 export const DOWNLOAD_TIMEOUT_S = 120.0;
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
+/** Pause before the first retry of a download request; doubles on each further attempt. Tests set it to 0. */
+export const RETRY_BASE_MS = parseInt(process.env.CR_ACADEMIC_RETRY_BASE_MS || "1000", 10);
 /** Ceiling for JSON and XML answers from repository APIs (an OAI page is a few megabytes at most). */
 export const MAX_API_BYTES = 20 * 1024 * 1024;
 

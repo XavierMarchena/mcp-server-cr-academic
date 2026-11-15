@@ -3,7 +3,7 @@ import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import { browserPdf, browserRequested } from "./browser.js";
-import { DOWNLOAD_TIMEOUT_S, MAX_API_BYTES, MAX_PDF_BYTES, REQUEST_TIMEOUT_S, USER_AGENT, restBase, type Repository } from "./config.js";
+import { DOWNLOAD_TIMEOUT_S, MAX_API_BYTES, MAX_PDF_BYTES, REQUEST_TIMEOUT_S, RETRY_BASE_MS, USER_AGENT, restBase, type Repository } from "./config.js";
 import { decodeEntities, fragmentOf, isBotWall, isOjsDownloadUrl, looksLikeHtml, minePage, searchTerms, withOjsDownload } from "./html.js";
 import { imageToPdf, probeImage } from "./imagepdf.js";
 import { safeFetch, UnsafeUrlError } from "./netguard.js";
@@ -164,7 +164,34 @@ export function fileNameFor(repo: string, handle: string): string {
   return `${repo}_${handle.replace(/[^\w.-]+/g, "_")}.pdf`;
 }
 
+const RETRY_ATTEMPTS = 5;
+
+/** Dropped connections and HTTP 429/5xx are worth another try; a definitive answer is not. */
+function transient(e: unknown): boolean {
+  if (!(e instanceof DownloadError) || e.code !== "upstream_error") return false;
+  return /^request failed|answered HTTP (429|5\d\d)$/.test(e.message);
+}
+
+function backoff(attempt: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, RETRY_BASE_MS * 2 ** (attempt - 1)));
+}
+
+async function retrying<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await attempt();
+    } catch (e) {
+      if (n >= RETRY_ATTEMPTS || !transient(e)) throw e;
+      await backoff(n);
+    }
+  }
+}
+
 async function request<T>(url: string, accept: string, timeoutS: number, read: (resp: Response) => Promise<T>): Promise<T> {
+  return retrying(() => requestOnce(url, accept, timeoutS, read));
+}
+
+async function requestOnce<T>(url: string, accept: string, timeoutS: number, read: (resp: Response) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutS * 1000);
   try {
@@ -339,6 +366,14 @@ type Candidate =
 type RawResult = { data: Buffer; contentType: string } | { error: DownloadError };
 
 async function fetchRaw(url: string, accept: string, ua: string = USER_AGENT): Promise<RawResult> {
+  for (let n = 1; ; n++) {
+    const outcome = await fetchRawOnce(url, accept, ua);
+    if (!("error" in outcome) || n >= RETRY_ATTEMPTS || !transient(outcome.error)) return outcome;
+    await backoff(n);
+  }
+}
+
+async function fetchRawOnce(url: string, accept: string, ua: string): Promise<RawResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_S * 1000);
   try {

@@ -507,6 +507,51 @@ describe("resolveOutputDir", () => {
   });
 });
 
+describe("network retries", () => {
+  it("retries a dropped connection and completes the download", async () => {
+    const real = stubRepository();
+    let drops = 2;
+    let lookups = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (String(input).includes("/pid/find")) {
+        lookups++;
+        if (drops > 0) {
+          drops--;
+          throw new TypeError("fetch failed");
+        }
+      }
+      return real(input, init);
+    }));
+    const result = await downloadPdf(ucr, "123456789/28901", dir);
+    expect(result.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(lookups).toBe(3);
+  }, 20000);
+
+  it("retries an HTTP 503 from the repository", async () => {
+    const real = stubRepository();
+    let unavailable = 1;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (String(input).includes("/pid/find") && unavailable-- > 0) return json({}, 503);
+      return real(input, init);
+    }));
+    await expect(downloadPdf(ucr, "123456789/28901", dir)).resolves.toBeTruthy();
+    expect(unavailable).toBeLessThan(0);
+  }, 20000);
+
+  it("does not retry a definitive not-found answer", async () => {
+    const real = stubRepository({ pid: 404 });
+    await expect(downloadPdf(ucr, "123456789/0", dir)).rejects.toMatchObject({ code: "not_found" });
+    expect(real.mock.calls.filter(([u]) => String(u).includes("/pid/find"))).toHaveLength(1);
+  });
+
+  it("gives up after the last attempt", async () => {
+    const fetchMock = vi.fn(async () => { throw new TypeError("fetch failed"); });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(downloadPdf(ucr, "123456789/28901", dir)).rejects.toMatchObject({ code: "upstream_error" });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  }, 60000);
+});
+
 describe("helpers", () => {
   it("prefers a file named .pdf and falls back to its MIME type", () => {
     expect(pickPdf([{ name: "a.docx", _links: { content: { href: "x" } } }, { name: "b.PDF", _links: { content: { href: "y" } } }])?.name).toBe("b.PDF");
