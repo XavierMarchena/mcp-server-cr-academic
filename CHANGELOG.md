@@ -22,12 +22,12 @@ All notable changes to this project are documented here. This project follows [S
 
 ### Packaging
 
-- Requires Node.js 20.19 or newer (Node 18 is out of support).
+- Requires Node.js 24 or newer. `unpdf` (its PDF parser) declares that range, and its bundled PDF.js needs globals that Node 20 does not have.
 - `prepack` builds `dist/` before any `npm pack` or publish; `prepublishOnly` also runs the type check and tests.
 - `publishConfig.access` is `public`. `homepage` and `bugs` are removed because they pointed at a private repository.
 - ESLint (typescript-eslint and eslint-plugin-security) and a coverage gate (`npm run test:coverage`, thresholds in `vitest.config.ts`). `prepublishOnly` runs typecheck, lint, coverage and build.
 - `minimatch` is pinned to a patched version through `overrides`, which clears the moderate advisory in the development toolchain.
-- `SECURITY.md`, a CI workflow (type check, tests on Node 20.19 and 22, `npm audit`, `npm pack --dry-run`), CodeQL and Dependabot are added.
+- `SECURITY.md`, a CI workflow (type check, tests on Node 24, `npm audit`, `npm pack --dry-run`), CodeQL and Dependabot are added.
 
 ### Added
 
