@@ -120,7 +120,7 @@ Harvested records are cached in memory until `CACHE_TTL` expires.
 
 ## Client setup
 
-Every snippet launches the package with `npx -y`, so nothing needs to be installed in advance. Requires Node.js 20.19 or newer.
+Every snippet launches the package with `npx -y`, so nothing needs to be installed in advance. Requires Node.js 24 or newer.
 
 ### opencode
 
