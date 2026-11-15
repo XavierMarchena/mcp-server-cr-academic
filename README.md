@@ -97,7 +97,7 @@ Set these environment variables in your client's `env` or `environment` block. A
 | --- | --- | --- |
 | `CACHE_TTL` | `86400` | Seconds to keep harvested records in memory. |
 | `MAX_HARVEST_PAGES` | `300` | Maximum OAI-PMH pages per repository per harvest (100 records per page). |
-| `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.2.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
+| `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.3.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
 | `CR_ACADEMIC_DOWNLOAD_DIR` | `~/cr-academic-downloads` | Root folder for `download_pdf`. Clients can choose only a subfolder with `output_dir`; paths that resolve outside this folder, including through links, are refused. |
 | `CR_ACADEMIC_BROWSER` | unset | Optional headless browser for link-only records that sit behind a JavaScript challenge. Set to `playwright` or `puppeteer` to enable it; the package must be installed separately, so the default install stays dependency-free. Used only as a last resort. |
 
@@ -105,7 +105,7 @@ Harvested records are cached in memory until `CACHE_TTL` expires.
 
 ## Client setup
 
-Every snippet launches the package with `npx -y`, so nothing needs to be installed in advance. Requires Node.js 18 or newer.
+Every snippet launches the package with `npx -y`, so nothing needs to be installed in advance. Requires Node.js 20.19 or newer.
 
 ### opencode
 
@@ -185,11 +185,26 @@ Add to `.vscode/mcp.json` in your workspace. VS Code uses `servers` as the top-l
 npm install
 npm run build      # compile src/ to dist/
 npm test           # run the test suite
+npm run test:coverage  # run the suite with coverage thresholds
+npm run lint       # ESLint with security rules
+npm run typecheck  # TypeScript without emitting files
 npm run bench      # run performance benchmarks (offline, uses fixed fixtures)
 npm run inspect    # open MCP Inspector against dist/index.js
 ```
 
 The entry point is `src/index.ts`, which connects the stdio transport. Tool definitions live in `src/server.ts`. Logs go to stderr only, because stdout carries the protocol.
+
+## Security
+
+The server reads text from third-party sites, so it treats every remote address as untrusted:
+
+- Every outbound request is checked before it is sent: only `http` and `https`, no embedded credentials, and no hostname or redirect that resolves to a private, loopback, link-local or cloud-metadata address. Each redirect is checked again.
+- API and HTML responses are capped in size, and downloads are capped at 100 MiB.
+- Text from repositories (titles, abstracts, creators, subjects) is cleaned and truncated before it reaches the client, and `download_pdf` never writes outside `CR_ACADEMIC_DOWNLOAD_DIR`.
+- BibTeX output escapes LaTeX control characters.
+- At most two downloads run at the same time.
+
+Known residual risks: a DNS record can change between the check and the connection, and the optional headless browser (`CR_ACADEMIC_BROWSER`) checks only the page it opens, not the sub-resources it loads. Enable it only if you accept that. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Known limitations
 

@@ -6,7 +6,7 @@ import { fetchText, UpstreamError } from "./http.js";
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@_", parseTagValue: false });
 
 export function norm(text: string): string {
-  return text.normalize("NFKD").replace(/[^\x00-\x7F]/g, "").toLowerCase();
+  return text.normalize("NFKD").replace(/[\u0080-\uffff]/g, "").toLowerCase();
 }
 
 export interface Record {
@@ -52,7 +52,7 @@ export function makeRecord(r: Omit<Record, "landing_url" | "search_text">): Reco
   };
 }
 
-const HANDLE_RE = /(?:handle\.net\/|\/handle\/|^)((?:\d{4,}|20\.\d+(?:\.\d+)*)\/[\w.\-]+)/;
+const HANDLE_RE = /(?:handle\.net\/|\/handle\/|^)((?:\d{4,}|20\.\d+(?:\.\d+)*)\/[\w.-]+)/;
 const YEAR_RE = /\b(1[89]\d{2}|20\d{2}|21\d{2})\b/;
 
 export function yearOf(date: string | null): number | null {

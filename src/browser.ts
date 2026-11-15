@@ -6,7 +6,13 @@
  * `CR_ACADEMIC_BROWSER` is set and a browser package happens to be installed, we render
  * the page in headless Chromium and print it to PDF. Nothing is installed by default, so
  * the server stays dependency-free and this always resolves to `null` unless opted in.
+ *
+ * The browser follows redirects and subresources on its own, so the target is checked
+ * with the same public-address rule as plain fetches before navigation starts. Subresource
+ * requests are not re-checked, which is a known limit of this opt-in path.
  */
+
+import { assertPublicUrl } from "./netguard.js";
 
 export function browserRequested(): boolean {
   const raw = (process.env.CR_ACADEMIC_BROWSER ?? "").trim().toLowerCase();
@@ -51,6 +57,11 @@ async function loadBrowser(): Promise<Browser | null> {
  */
 export async function browserPdf(url: string, timeoutMs = 45000): Promise<Buffer | null> {
   if (!browserRequested()) return null;
+  try {
+    await assertPublicUrl(url);
+  } catch {
+    return null;
+  }
   const browser = await loadBrowser();
   if (!browser) return null;
   try {

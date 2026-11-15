@@ -37,6 +37,19 @@ describe("format_citation", () => {
     expect(out).toContain("url = {https://hdl.handle.net/1234/5},");
   });
 
+  it("escapes LaTeX control characters in BibTeX fields", () => {
+    const rec = makeRecord({ ...base, title: "Costos 100% & \\input{/etc/passwd} $x^2$ #1 a_b", creators: ["Pérez, Ana"] });
+    const out = format_citation(rec, "BibTeX");
+    expect(out).toContain("title = {Costos 100\\% \\& \\textbackslash{}input/etc/passwd \\$x\\textasciicircum{}2\\$ \\#1 a\\_b},");
+  });
+
+  it("omits the BibTeX url when the record has no address", () => {
+    const rec = makeRecord({ ...base, handle: null, urls: [] });
+    expect(format_citation(rec, "BibTeX")).not.toContain("url = {");
+    const hostile = makeRecord({ ...base, urls: ["https://x.test/a}, note={evil"], handle: null, host: null });
+    expect(format_citation(hostile, "BibTeX")).not.toContain("evil");
+  });
+
   it("formats IEEE with multiple authors", () => {
     const rec = makeRecord({ ...base, creators: ["Pérez, Ana", "Rojas, Luis", "Mora, Eva"] });
     expect(format_citation(rec, "IEEE")).toBe(

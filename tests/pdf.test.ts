@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { mkdir, symlink } from "node:fs/promises";
+import { symlink } from "node:fs/promises";
 import { downloadPdf, DownloadError, fileNameFor, linkOnlyUrl, pickPdf, recordFiles, resolveOutputDir } from "../src/pdf.js";
 import { REPOSITORIES, MAX_PDF_BYTES, restBase } from "../src/config.js";
 import { makeJpeg, makePng } from "./helpers.js";
