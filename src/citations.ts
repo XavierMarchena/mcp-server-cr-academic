@@ -4,7 +4,8 @@ import type { Record } from "./oai.js";
 export const STYLES = ["APA7", "BibTeX", "IEEE"] as const;
 
 function split(creator: string): [string, string] {
-  let last = "", given = "";
+  let last: string;
+  let given: string;
   if (creator.includes(",")) {
     const parts = creator.split(",", 2);
     last = parts[0].trim(); given = (parts[1] || "").trim();
@@ -19,6 +20,28 @@ function split(creator: string): [string, string] {
 
 function clean(s: string) { return s.replace(/[{}]/g, ""); }
 
+const LATEX_SPECIAL: { [char: string]: string } = {
+  "\\": "\\textbackslash{}",
+  "&": "\\&",
+  "%": "\\%",
+  "$": "\\$",
+  "#": "\\#",
+  "_": "\\_",
+  "^": "\\textasciicircum{}",
+  "~": "\\textasciitilde{}",
+};
+
+/** Makes a value safe inside a braced BibTeX field: no braces, no LaTeX control characters, one line. */
+function bibtexField(s: string): string {
+  return clean(s).replace(/\s+/g, " ").replace(/[\\&%$#_^~]/g, c => LATEX_SPECIAL[c]).trim();
+}
+
+/** A URL goes into a braced field verbatim, so only an http(s) address with no braces or spaces is kept. */
+function bibtexUrl(url: string): string | null {
+  if (!/^https?:\/\/[^\s{}]+$/i.test(url)) return null;
+  return url;
+}
+
 export function format_citation(rec: Record, style: string): string {
   const repo_name = REPOSITORIES[rec.repo].name;
   if (style === "APA7") {
@@ -32,11 +55,12 @@ export function format_citation(rec: Record, style: string): string {
   if (style === "BibTeX") {
     const surname = rec.creators.length ? split(rec.creators[0])[0].normalize("NFKD").replace(/[^\w]/g, "") : "record";
     const key = `${surname}${rec.year ?? ""}`;
-    const lines = [`@misc{${key},`, `  title = {${clean(rec.title)}},`];
-    if (rec.creators.length) lines.push(`  author = {${rec.creators.map(clean).join(" and ")}},`);
+    const lines = [`@misc{${key},`, `  title = {${bibtexField(rec.title)}},`];
+    if (rec.creators.length) lines.push(`  author = {${rec.creators.map(bibtexField).join(" and ")}},`);
     if (rec.year) lines.push(`  year = {${rec.year}},`);
-    lines.push(`  publisher = {${repo_name}},`);
-    if (rec.landing_url) lines.push(`  url = {${rec.landing_url}},`);
+    lines.push(`  publisher = {${bibtexField(repo_name)}},`);
+    const url = rec.landing_url ? bibtexUrl(rec.landing_url) : null;
+    if (url) lines.push(`  url = {${url}},`);
     lines.push("}");
     return lines.join("\n");
   }

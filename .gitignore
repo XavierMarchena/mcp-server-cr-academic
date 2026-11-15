@@ -41,6 +41,7 @@ coverage/
 *.md
 !README.md
 !CHANGELOG.md
+!SECURITY.md
 
 # Local machine config (contains machine-specific paths)
 opencode.json

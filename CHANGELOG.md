@@ -2,7 +2,28 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.0
+
+### Security
+
+- Every outbound request goes through `safeFetch` (`src/netguard.ts`). Only `http` and `https` are followed, embedded credentials are refused, and hosts or redirects that resolve to private, loopback, link-local or cloud-metadata addresses are blocked. Each redirect is checked again, up to five hops. Blocked links fail with the new `unsafe_url` code.
+- JSON, XML and HTML responses are capped in size (20 MiB for API responses, 5 MiB for pages).
+- Text from repositories is cleaned of control characters and truncated (title 300, abstract 1000, creators and subjects 200 each, at most 20 items) and marked as untrusted in the tool description.
+- BibTeX output escapes LaTeX control characters, and the `url` field is kept only when it is a plain http(s) address.
+- The file cache is capped at 5000 entries, and at most two downloads run at the same time.
+- The optional headless browser checks the target address before opening it.
+- `fast-xml-parser` and `unpdf` are updated to their latest patch releases.
+
+### Packaging
+
+- Requires Node.js 20.19 or newer (Node 18 is out of support).
+- `prepack` builds `dist/` before any `npm pack` or publish; `prepublishOnly` also runs the type check and tests.
+- `publishConfig.access` is `public`. `homepage` and `bugs` are removed because they pointed at a private repository.
+- ESLint (typescript-eslint and eslint-plugin-security) and a coverage gate (`npm run test:coverage`, thresholds in `vitest.config.ts`). `prepublishOnly` runs typecheck, lint, coverage and build.
+- `minimatch` is pinned to a patched version through `overrides`, which clears the moderate advisory in the development toolchain.
+- `SECURITY.md`, a CI workflow (type check, tests on Node 20.19 and 22, `npm audit`, `npm pack --dry-run`), CodeQL and Dependabot are added.
+
+### Added
 
 - `download_pdf`: downloads a record's PDF from CONARE, UCR, or UNED into `CR_ACADEMIC_DOWNLOAD_DIR` (default `~/cr-academic-downloads`) and returns the path, size, and SHA-256. An optional `output_dir` selects a subfolder, which must stay inside the download folder. It resolves the item through the repository REST API, enforces a 100 MiB cap, checks the `%PDF-` header, and writes atomically. Failures come back with a code such as `no_files`, `restricted`, or `not_configured`.
 - `download_pdf` follows link-only records to an open copy of the same work: another harvested record with the same DOI, the linked PDF, or an OpenAlex open-access PDF. A copy is accepted only when its text contains the DOI or most of the record's title. The result reports `via` and `source_url`.

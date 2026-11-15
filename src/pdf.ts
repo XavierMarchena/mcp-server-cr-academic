@@ -3,12 +3,14 @@ import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import { browserPdf, browserRequested } from "./browser.js";
-import { DOWNLOAD_TIMEOUT_S, MAX_PDF_BYTES, REQUEST_TIMEOUT_S, USER_AGENT, restBase, type Repository } from "./config.js";
+import { DOWNLOAD_TIMEOUT_S, MAX_API_BYTES, MAX_PDF_BYTES, REQUEST_TIMEOUT_S, USER_AGENT, restBase, type Repository } from "./config.js";
 import { decodeEntities, fragmentOf, isBotWall, isOjsDownloadUrl, looksLikeHtml, minePage, searchTerms, withOjsDownload } from "./html.js";
 import { imageToPdf, probeImage } from "./imagepdf.js";
+import { safeFetch, UnsafeUrlError } from "./netguard.js";
 
 export type DownloadErrorCode =
   | "outside_download_dir"
+  | "unsafe_url"
   | "not_configured"
   | "not_found"
   | "restricted"
@@ -166,7 +168,7 @@ async function request<T>(url: string, accept: string, timeoutS: number, read: (
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutS * 1000);
   try {
-    const resp = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: accept }, signal: controller.signal });
+    const resp = await safeFetch(url, { headers: { "User-Agent": USER_AGENT, Accept: accept }, signal: controller.signal });
     if (resp.status === 404) throw new DownloadError("not_found", "the repository has no item or file at this address");
     if (resp.status === 401 || resp.status === 403) {
       throw new DownloadError("restricted", `the repository denied access (HTTP ${resp.status}); the file may require login`);
@@ -175,10 +177,15 @@ async function request<T>(url: string, accept: string, timeoutS: number, read: (
     return await read(resp);
   } catch (e) {
     if (e instanceof DownloadError) throw e;
+    if (e instanceof UnsafeUrlError) throw new DownloadError("unsafe_url", e.message);
     throw new DownloadError("upstream_error", `request failed: ${(e as Error).message}`);
   } finally {
     clearTimeout(timer);
   }
+}
+
+function readJson(resp: Response): Promise<any> {
+  return readCapped(resp, MAX_API_BYTES).then(body => JSON.parse(body.toString("utf8")));
 }
 
 async function readCapped(resp: Response, maxBytes: number): Promise<Buffer> {
@@ -226,11 +233,11 @@ async function recordItem(repo: Repository, handle: string): Promise<{ item: any
   if (!api) throw new DownloadError("not_configured", `${repo.code} is not configured for downloads`);
   const timeoutMs = REQUEST_TIMEOUT_S;
 
-  const item = await request(`${api}/pid/find?id=${encodeURIComponent(handle)}`, "application/json", timeoutMs, r => r.json());
-  const bundles = await request(`${api}/core/items/${item.uuid}/bundles`, "application/json", timeoutMs, r => r.json());
+  const item = await request(`${api}/pid/find?id=${encodeURIComponent(handle)}`, "application/json", timeoutMs, readJson);
+  const bundles = await request(`${api}/core/items/${item.uuid}/bundles`, "application/json", timeoutMs, readJson);
   const original = (bundles._embedded?.bundles ?? []).find((b: { name: string }) => b.name === "ORIGINAL");
   if (!original) return { item, files: [] };
-  const listing = await request(original._links.bitstreams.href, "application/json", timeoutMs, r => r.json());
+  const listing = await request(original._links.bitstreams.href, "application/json", timeoutMs, readJson);
   return { item, files: listing._embedded?.bitstreams ?? [] };
 }
 
@@ -290,7 +297,7 @@ async function fetchRecordPdf(repo: Repository, handle: string): Promise<RecordP
 }
 
 async function openAlexPdfUrls(doi: string): Promise<string[]> {
-  const work = await request(`https://api.openalex.org/works/doi:${encodeURIComponent(doi)}`, "application/json", REQUEST_TIMEOUT_S, r => r.json());
+  const work = await request(`https://api.openalex.org/works/doi:${encodeURIComponent(doi)}`, "application/json", REQUEST_TIMEOUT_S, readJson);
   const urls: unknown[] = [work.best_oa_location?.pdf_url, ...(work.locations ?? []).map((l: { pdf_url?: string }) => l.pdf_url)];
   return [...new Set(urls.filter((u): u is string => typeof u === "string" && /^https?:\/\//.test(u)))].slice(0, 3);
 }
@@ -335,7 +342,7 @@ async function fetchRaw(url: string, accept: string, ua: string = USER_AGENT): P
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_S * 1000);
   try {
-    const resp = await fetch(url, { headers: { "User-Agent": ua, Accept: accept }, signal: controller.signal });
+    const resp = await safeFetch(url, { headers: { "User-Agent": ua, Accept: accept }, signal: controller.signal });
     if (resp.status === 404) return { error: new DownloadError("not_found", "the repository has no item or file at this address") };
     if (resp.status === 401 || resp.status === 403) {
       return { error: new DownloadError("restricted", `the repository denied access (HTTP ${resp.status}); the file may require login`) };
@@ -356,6 +363,7 @@ async function fetchRaw(url: string, accept: string, ua: string = USER_AGENT): P
       return { error: e instanceof DownloadError ? e : new DownloadError("upstream_error", `request failed: ${(e as Error).message}`) };
     }
   } catch (e) {
+    if (e instanceof UnsafeUrlError) return { error: new DownloadError("unsafe_url", e.message) };
     return { error: e instanceof DownloadError ? e : new DownloadError("upstream_error", `request failed: ${(e as Error).message}`) };
   } finally {
     clearTimeout(timer);
