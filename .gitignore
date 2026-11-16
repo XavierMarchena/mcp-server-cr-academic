@@ -17,6 +17,8 @@ out/
 # Environment
 .env
 .env.*
+# npm credentials (never commit)
+.npmrc
 !.env.example
 
 # Logs
