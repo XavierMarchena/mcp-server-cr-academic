@@ -26,6 +26,6 @@ jobs:
       - run: npm run build
       - run: npm audit --omit=dev --audit-level=high
       - run: npm pack --dry-run
-      - run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Trusted Publishing (OIDC): no long-lived NPM_TOKEN. Requires the package to exist on npm
+      # and a trusted publisher configured on npmjs.com for this repo/workflow. See README.
+      - run: npm publish --access public --provenance
