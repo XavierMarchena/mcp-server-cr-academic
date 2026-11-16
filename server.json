@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.json",
+  "name": "io.github.XavierMarchena/mcp-server-cr-academic",
+  "description": "MCP server to search Costa Rican academic repositories (OAI-PMH) and format citations",
+  "repository": {
+    "url": "https://github.com/XavierMarchena/mcp-server-cr-academic",
+    "source": "github"
+  },
+  "version": "0.3.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "mcp-server-cr-academic",
+      "version": "0.3.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        { "name": "CR_ACADEMIC_DOWNLOAD_DIR", "description": "Root folder for downloaded PDFs", "default": "~/cr-academic-downloads" },
+        { "name": "CACHE_TTL", "description": "Seconds to keep harvested records in memory", "default": "86400" },
+        { "name": "MAX_HARVEST_PAGES", "description": "Maximum OAI-PMH pages per repository per harvest", "default": "300" },
+        { "name": "CR_ACADEMIC_USER_AGENT", "description": "User-Agent sent to repository servers", "default": "mcp-server-cr-academic/0.3.0" },
+        { "name": "CR_ACADEMIC_BROWSER", "description": "Optional headless browser for link-only records (playwright or puppeteer)", "default": "" }
+      ]
+    }
+  ]
+}

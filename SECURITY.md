@@ -6,7 +6,7 @@ Solo la última versión publicada en npm recibe correcciones de seguridad.
 
 ## Cómo reportar una vulnerabilidad
 
-No abras un issue público. Envía el reporte a **[correo de contacto]** con:
+No abras un issue público. Envía el reporte a **13211010+XavierMarchena@users.noreply.github.com** con:
 
 - la versión afectada y tu entorno (sistema operativo, versión de Node);
 - los pasos para reproducirla y, si es posible, una prueba mínima;

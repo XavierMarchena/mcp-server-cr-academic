@@ -14,6 +14,10 @@ export const MAX_PDF_BYTES = 100 * 1024 * 1024;
 export const RETRY_BASE_MS = parseInt(process.env.CR_ACADEMIC_RETRY_BASE_MS || "1000", 10);
 /** Ceiling for JSON and XML answers from repository APIs (an OAI page is a few megabytes at most). */
 export const MAX_API_BYTES = 20 * 1024 * 1024;
+/** Maximum number of pages parsed from a downloaded PDF when extracting identity text. */
+export const MAX_PDF_PAGES = 5;
+/** Maximum time (ms) spent parsing a single PDF before giving up. */
+export const PDF_PARSE_TIMEOUT_MS = 30000;
 
 export interface Repository {
   code: string;

@@ -3,10 +3,10 @@ import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import { browserPdf, browserRequested } from "./browser.js";
-import { DOWNLOAD_TIMEOUT_S, MAX_API_BYTES, MAX_PDF_BYTES, REQUEST_TIMEOUT_S, RETRY_BASE_MS, USER_AGENT, restBase, type Repository } from "./config.js";
+import { DOWNLOAD_TIMEOUT_S, MAX_API_BYTES, MAX_PDF_BYTES, MAX_PDF_PAGES, PDF_PARSE_TIMEOUT_MS, REQUEST_TIMEOUT_S, RETRY_BASE_MS, USER_AGENT, restBase, type Repository } from "./config.js";
 import { decodeEntities, fragmentOf, isBotWall, isOjsDownloadUrl, looksLikeHtml, minePage, searchTerms, withOjsDownload } from "./html.js";
 import { imageToPdf, probeImage } from "./imagepdf.js";
-import { safeFetch, UnsafeUrlError } from "./netguard.js";
+import { safeFetch, UnsafeUrlError, withHostLimit } from "./netguard.js";
 
 export type DownloadErrorCode =
   | "outside_download_dir"
@@ -73,15 +73,27 @@ export function extractDoi(url: string): string | null {
   return m ? m[0].replace(/[.,;]+$/, "").toLowerCase() : null;
 }
 
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("pdf parse timeout")), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function linkOnlyUrl(data: Buffer): Promise<string | null> {
   let pdf;
   try {
-    pdf = await getDocumentProxy(new Uint8Array(data));
+    pdf = await withTimeout(getDocumentProxy(new Uint8Array(data)), PDF_PARSE_TIMEOUT_MS);
   } catch {
     return null;
   }
   if (pdf.numPages !== 1) return null;
-  const { text: raw } = await extractText(pdf, { mergePages: true });
+  const { text: raw } = await withTimeout(extractText(pdf, { mergePages: true }), PDF_PARSE_TIMEOUT_MS);
   const text = raw.replace(WRAPPED_URL_RE, "$1");
   const url = text.match(URL_RE);
   if (!url) return null;
@@ -91,9 +103,9 @@ export async function linkOnlyUrl(data: Buffer): Promise<string | null> {
 }
 
 async function firstPagesText(data: Buffer): Promise<string> {
-  const pdf = await getDocumentProxy(new Uint8Array(data));
+  const pdf = await withTimeout(getDocumentProxy(new Uint8Array(data)), PDF_PARSE_TIMEOUT_MS);
   const parts: string[] = [];
-  for (let i = 1; i <= Math.min(pdf.numPages, IDENTITY_PAGES); i++) {
+  for (let i = 1; i <= Math.min(pdf.numPages, Math.min(IDENTITY_PAGES, MAX_PDF_PAGES)); i++) {
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
     parts.push(content.items.map(item => (item as { str?: string }).str ?? "").join(" "));
@@ -366,11 +378,14 @@ type Candidate =
 type RawResult = { data: Buffer; contentType: string } | { error: DownloadError };
 
 async function fetchRaw(url: string, accept: string, ua: string = USER_AGENT): Promise<RawResult> {
-  for (let n = 1; ; n++) {
-    const outcome = await fetchRawOnce(url, accept, ua);
-    if (!("error" in outcome) || n >= RETRY_ATTEMPTS || !transient(outcome.error)) return outcome;
-    await backoff(n);
-  }
+  const host = new URL(url).hostname;
+  return withHostLimit(host, async () => {
+    for (let n = 1; ; n++) {
+      const outcome = await fetchRawOnce(url, accept, ua);
+      if (!("error" in outcome) || n >= RETRY_ATTEMPTS || !transient(outcome.error)) return outcome;
+      await backoff(n);
+    }
+  });
 }
 
 async function fetchRawOnce(url: string, accept: string, ua: string): Promise<RawResult> {

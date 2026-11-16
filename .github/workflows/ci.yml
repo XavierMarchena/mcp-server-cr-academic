@@ -25,7 +25,11 @@ jobs:
       - run: npm run lint
       - run: npm run test:coverage
       - run: npm run build
+      - name: Smoke test the stdio server
+        run: |
+          timeout 10 node dist/index.js 2>&1 | grep -q "mcp-server-cr-academic running on stdio" || (echo "server did not start"; exit 1)
       - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit signatures
       - run: npm pack --dry-run
 
   codeql:

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- (placeholder for next release)
+
 ## 0.3.0
 
 ### Changed
@@ -46,7 +52,7 @@ All notable changes to this project are documented here. This project follows [S
 - `CR_ACADEMIC_BROWSER=playwright|puppeteer` optionally renders the linked page in a headless browser as a last resort. No browser package is installed by default.
 ## 0.2.0
 
-Initial npm release.
+Unreleased development line; no npm release was published for this version. The first published release is 0.3.0.
 
 - `search_academic_publications`: searches harvested records from Costa Rican institutional repositories (OAI-PMH), with accent-insensitive matching, year filters, and repository selection.
 - `format_citation`: formats a citation (APA7, BibTeX, IEEE) for a record returned by a previous search.
