@@ -4,6 +4,12 @@ All notable changes to this project are documented here. This project follows [S
 
 ## 0.3.0
 
+### Changed
+
+- The UNED repository is disabled. Its HTTPS service does not accept connections (diagnosed 2026-11-14), so it is left out of default searches. An explicit search reports `sources.UNED.status` as `disabled: …`, and `download_pdf` for UNED fails with `not_configured` without contacting the repository. The reason lives in `disabledReason` in `src/config.ts`, and the README explains how to re-enable it.
+- The `downloadable` parameter of `search_academic_publications` is removed. Its only effect was a UNED-specific filter, so it has no function now that UNED is disabled. Clients that still send it are not affected: the extra field is ignored.
+- The README's error-code table for `download_pdf` has its header restored, and the `unsafe_url` code is documented.
+
 ### Security
 
 - Every outbound request goes through `safeFetch` (`src/netguard.ts`). Only `http` and `https` are followed, embedded credentials are refused, and hosts or redirects that resolve to private, loopback, link-local or cloud-metadata addresses are blocked. Each redirect is checked again, up to five hops. Blocked links fail with the new `unsafe_url` code.
@@ -16,16 +22,16 @@ All notable changes to this project are documented here. This project follows [S
 
 ### Packaging
 
-- Requires Node.js 20.19 or newer (Node 18 is out of support).
+- Requires Node.js 24 or newer. `unpdf` (its PDF parser) declares that range, and its bundled PDF.js needs globals that Node 20 does not have.
 - `prepack` builds `dist/` before any `npm pack` or publish; `prepublishOnly` also runs the type check and tests.
 - `publishConfig.access` is `public`. `homepage` and `bugs` are removed because they pointed at a private repository.
 - ESLint (typescript-eslint and eslint-plugin-security) and a coverage gate (`npm run test:coverage`, thresholds in `vitest.config.ts`). `prepublishOnly` runs typecheck, lint, coverage and build.
 - `minimatch` is pinned to a patched version through `overrides`, which clears the moderate advisory in the development toolchain.
-- `SECURITY.md`, a CI workflow (type check, tests on Node 20.19 and 22, `npm audit`, `npm pack --dry-run`), CodeQL and Dependabot are added.
+- `SECURITY.md`, a CI workflow (type check, tests on Node 24, `npm audit`, `npm pack --dry-run`), CodeQL and Dependabot are added.
 
 ### Added
 
-- `download_pdf`: downloads a record's PDF from CONARE, UCR, or UNED into `CR_ACADEMIC_DOWNLOAD_DIR` (default `~/cr-academic-downloads`) and returns the path, size, and SHA-256. An optional `output_dir` selects a subfolder, which must stay inside the download folder. It resolves the item through the repository REST API, enforces a 100 MiB cap, checks the `%PDF-` header, and writes atomically. Failures come back with a code such as `no_files`, `restricted`, or `not_configured`.
+- `download_pdf`: downloads a record's PDF from CONARE, UCR, and other enabled repositories into `CR_ACADEMIC_DOWNLOAD_DIR` (default `~/cr-academic-downloads`) and returns the path, size, and SHA-256. An optional `output_dir` selects a subfolder, which must stay inside the download folder. It resolves the item through the repository REST API, enforces a 100 MiB cap, checks the `%PDF-` header, and writes atomically. Failures come back with a code such as `no_files`, `restricted`, or `not_configured`.
 - `download_pdf` follows link-only records to an open copy of the same work: another harvested record with the same DOI, the linked PDF, or an OpenAlex open-access PDF. A copy is accepted only when its text contains the DOI or most of the record's title. The result reports `via` and `source_url`.
 - `download_pdf` no longer saves link-only files when no open copy is found. Some CONARE records (11 of 40 in a sample) store a one-page PDF that only links to the article, usually by DOI. Those return `link_only` with `external_url` instead of being saved. Detection uses `unpdf` (a new runtime dependency) to read the PDF text.
 - CONARE handles such as `20.500.12337/11841` are now extracted from records, so `format_citation` and `download_pdf` work for CONARE.

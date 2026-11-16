@@ -11,14 +11,14 @@ Searches harvested records. Every word in `query` must appear in the title, crea
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `query` | string, required | Free-text search. |
-| `institutions` | string[] | Repository codes, for example `["CONARE", "UNED"]`. Defaults to all verified repositories. |
+| `institutions` | string[] | Repository codes, for example `["CONARE", "UCR"]`. Defaults to all enabled repositories. |
 | `date_from` | integer | Earliest publication year, inclusive. |
 | `date_to` | integer | Latest publication year, inclusive. |
 | `max_results` | integer, 1–20 | Defaults to 10. |
 
-Matching uses the words that remain after dropping common Spanish and English stopwords, and document-type words such as "tesis" or "artículo". For example, "La tesis de Paola Aguero con el acta de los nublados" searches for `paola`, `aguero`, `acta`, and `nublados`. Every remaining word must match. The response includes `terms`, which lists the words used, and `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, or failed with an error.
+Matching uses the words that remain after dropping common Spanish and English stopwords, and document-type words such as "tesis" or "artículo". For example, "La tesis de Paola Aguero con el acta de los nublados" searches for `paola`, `aguero`, `acta`, and `nublados`. Every remaining word must match. The response includes `terms`, which lists the words used, and `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, `disabled` (see [Repositories](#repositories)), or failed with an error.
 
-Each result carries `has_pdf` (`true`, `false`, or `null` when the repository could not be checked). Records the repository holds as metadata only (UNED graduation projects) also carry `access: "metadata_only"` and `external_url`, pointing at the institutional login where the full text lives. For CONARE, `has_pdf: true` can still be a link-only file; `download_pdf` reports that case.
+Each result carries `has_pdf` (`true`, `false`, or `null` when the repository could not be checked). Records the repository holds as metadata only also carry `access: "metadata_only"` and `external_url`, pointing at the institutional login where the full text lives. For CONARE, `has_pdf: true` can still be a link-only file; `download_pdf` reports that case.
 
 ### `format_citation`
 
@@ -28,7 +28,7 @@ Formats a citation for a record returned by a previous search. The record is loo
 | --- | --- | --- |
 | `handle` | string, required | For example `1234/5` or `https://hdl.handle.net/1234/5`. |
 | `style` | `APA7`, `BibTeX`, or `IEEE` | Defaults to `APA7`. |
-| `institution` | string | Repository code to search in. Defaults to all verified repositories. |
+| `institution` | string | Repository code to search in. Defaults to all enabled repositories. |
 
 ### `download_pdf`
 
@@ -36,11 +36,11 @@ Downloads the PDF of a record into a local folder and returns the saved path, si
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `institution` | string, required | Verified repository code, for example `"UCR"`. |
+| `institution` | string, required | Enabled repository code, for example `"UCR"`. |
 | `handle` | string, required | Handle such as `20.500.14951/3427`, or its URL. |
 | `output_dir` | string, optional | Subfolder of the download folder, for example `"tesis/UCR"`. Must stay inside the download folder. Defaults to the folder itself. |
 
-Only verified repositories are supported (BCCR, CONARE, UCR, UNA, TEC, UNED). The tool reads the item through the repository's REST API, so it does not depend on search results and works for any handle the repository knows. It downloads only files the repository serves publicly, and it never bypasses logins.
+Only enabled repositories are supported (BCCR, CONARE, UCR, UNA, TEC; UNED is disabled, see [Repositories](#repositories)). The tool reads the item through the repository's REST API, so it does not depend on search results and works for any handle the repository knows. It downloads only files the repository serves publicly, and it never bypasses logins.
 
 Each download is capped at 100 MiB, checked for a `%PDF-` header, and written atomically, so a failed transfer leaves no partial file. Failures are returned as a tool error with a `code`:
 
@@ -48,13 +48,13 @@ Each download is capped at 100 MiB, checked for a `%PDF-` header, and written at
 | --- | --- |
 | `outside_download_dir` | `output_dir` resolves outside the download folder, directly or through a link. Nothing is downloaded. |
 | `not_found` | The repository has no item with this handle. |
-| `no_files` | The record has no files attached (UNED records currently do not). |
+| `no_files` | The record has no files attached. |
 | `no_pdf` | The record has files, but none is a PDF. The message lists them. |
 | `link_only` | The repository's PDF is a one-page link to the document (common for CONARE), and no open copy of the article could be found. Nothing is saved. The response includes `external_url` (the address the file points to, usually a DOI) and `message` lists what was tried. |
 | `stale_link` | The repository's PDF links to a section of a web page that no longer exists there. Nothing is saved; `external_url` is the linked address. |
 | `web_article_only` | The repository's PDF links to a web article that offers no document to download. Nothing is saved; `external_url` is the linked address. |
 | `blocked_by_captcha` | The linked site answers automated requests with a bot-protection challenge, so the document could not be fetched. Nothing is saved; `external_url` is the linked address. |
-| `external_login_required` | The repository holds only metadata for the record, and the full text lives behind an institutional login (this is how UNED stores graduation projects). `external_url` is the login address. |
+| `external_login_required` | The repository holds only metadata for the record, and the full text lives behind an institutional login. `external_url` is the login address. |
 
 When the repository only links to the article, `download_pdf` looks for an open copy in this order, and accepts the first one that is a real PDF of the same work:
 
@@ -69,10 +69,14 @@ When the repository only links to the article, `download_pdf` looks for an open 
 A copy counts as the same work when its text contains the DOI, or when most of the record's title words appear in its first two pages. Paywalled and login-protected files are never fetched around, and sites that refuse automated access (such as HTTP 403) are reported as failed attempts.
 
 The result's `via` field says which route produced the file, and `source_url` gives where it came from. Open-access copies may be preprints or other versions of the work, not necessarily the published version.
+
+| Code | Meaning |
+| --- | --- |
+| `unsafe_url` | A link points somewhere the server refuses to contact: a non-web address, a private or internal network address, or a redirect to one. Nothing is fetched. |
 | `restricted` | The repository denied access, usually because the file requires login. |
 | `too_large` | The file is larger than 100 MiB. |
 | `invalid_pdf` | The file does not start with a PDF header. |
-| `not_configured` | The repository is not verified or has no REST endpoint. |
+| `not_configured` | The repository is disabled or has no REST endpoint. The message gives the reason. |
 
 ## Repositories
 
@@ -80,10 +84,21 @@ The result's `via` field says which route produced the file, and `source_url` gi
 | --- | --- | --- |
 | `CONARE` | Consejo Nacional de Rectores | Searchable |
 | `UCR` | Universidad de Costa Rica (Repositorio SIBDI-UCR, including former Kérwá items) | Searchable |
-| `UNED` | Universidad Estatal a Distancia (read through its REST API) | Searchable |
 | `BCCR` | Banco Central de Costa Rica (read through its REST API; its OAI-PMH endpoint returns HTTP 500) | Searchable |
 | `UNA` | Universidad Nacional (Repositorio Académico Institucional, OAI-PMH) | Searchable, slow first harvest (about 5 minutes for about 14,000 records) |
 | `TEC` | Instituto Tecnológico de Costa Rica (RepositorioTEC, OAI-PMH) | Searchable |
+| `UNED` | Universidad Estatal a Distancia | **Disabled** (see below) |
+
+### UNED is disabled
+
+The UNED repository (`repositorio.uned.ac.cr`) is switched off in this version. Its HTTPS service does not accept connections, so no records can be harvested and no files can be downloaded. Diagnosed on 2026-11-14: DNS resolves, port 443 times out from several networks, and port 80 answers only with HTTP 403.
+
+While it is disabled:
+
+- Searches leave UNED out of the default set. An explicit `institutions: ["UNED"]` returns no records and reports `sources.UNED.status` as `disabled: …`.
+- `download_pdf` with `institution: "UNED"` fails with the code `not_configured` and does not contact the repository.
+
+To re-enable it, check that `https://repositorio.uned.ac.cr/server/api/discover/search/objects` answers over HTTPS, then set `verified: true` and remove `disabledReason` for UNED in `src/config.ts`, and run `npm test`. Aggregators such as Kímuk or LA Referencia hold UNED metadata but not its files, so they are not a substitute for downloads.
 
 Each search harvests every record a repository exposes, up to `MAX_HARVEST_PAGES` pages of 100 records. The default covers about 30,000 records per repository. Repositories that reach the limit are marked `truncated` in `sources`.
 
@@ -105,7 +120,7 @@ Harvested records are cached in memory until `CACHE_TTL` expires.
 
 ## Client setup
 
-Every snippet launches the package with `npx -y`, so nothing needs to be installed in advance. Requires Node.js 20.19 or newer.
+Every snippet launches the package with `npx -y`, so nothing needs to be installed in advance. Requires Node.js 24 or newer.
 
 ### opencode
 
@@ -210,8 +225,8 @@ Known residual risks: a DNS record can change between the check and the connecti
 
 - Harvested records are kept in memory. A restart clears the cache, so `format_citation` needs a search first.
 - Name formatting is simple. Creators with several given names or particles (for example "d.") may get awkward initials in citations.
-- Only repositories marked as verified are searched by default.
-- UNED is read through its REST API because its OAI-PMH feed is stale: it still lists the old `120809` identifiers, which no longer resolve. If UNED fixes its OAI feed, it could move back to OAI-PMH.
+- Only enabled repositories are searched by default.
+- UNED is disabled because its repository does not answer over HTTPS. See [UNED is disabled](#uned-is-disabled).
 
 ## License
 
