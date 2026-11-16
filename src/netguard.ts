@@ -73,6 +73,9 @@ export async function assertPublicUrl(url: string): Promise<void> {
     if (isBlockedAddress(host)) throw new UnsafeUrlError(`address ${host} is not public`);
     return;
   }
+  // Residual risk: DNS can change between this check and the connection (DNS rebinding).
+  // Fully pinning the address would require a custom dispatcher and would break TLS SNI,
+  // so the check is repeated on every request and redirect instead.
   let addresses: { address: string }[];
   try {
     addresses = await lookup(host, { all: true });
@@ -87,6 +90,27 @@ export async function assertPublicUrl(url: string): Promise<void> {
  * `fetch` that checks each hop before connecting. Redirects are followed by hand so that a
  * public address cannot bounce the request to an internal one.
  */
+const HOST_LIMIT = 4;
+const hostState = new Map<string, { active: number; queue: Array<() => void> }>();
+
+/** Limits concurrent outbound requests per host to avoid hammering a repository. */
+export async function withHostLimit<T>(host: string, task: () => Promise<T>): Promise<T> {
+  const state = hostState.get(host) ?? { active: 0, queue: [] };
+  hostState.set(host, state);
+  if (state.active >= HOST_LIMIT) {
+    await new Promise<void>(resolve => state.queue.push(resolve));
+  }
+  state.active++;
+  try {
+    return await task();
+  } finally {
+    state.active--;
+    const next = state.queue.shift();
+    if (next) next();
+    if (state.active === 0 && state.queue.length === 0) hostState.delete(host);
+  }
+}
+
 export async function safeFetch(url: string, init: RequestInit = {}): Promise<Response> {
   let current = url;
   for (let hop = 0; ; hop++) {

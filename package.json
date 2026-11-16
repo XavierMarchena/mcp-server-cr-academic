@@ -3,6 +3,14 @@
   "version": "0.3.0",
   "description": "MCP server to search Costa Rican academic repositories (OAI-PMH) and format citations",
   "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "bin": {
     "mcp-server-cr-academic": "dist/index.js"
   },
@@ -10,7 +18,8 @@
     "dist",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "server.json"
   ],
   "engines": {
     "node": ">=24"
@@ -28,7 +37,7 @@
     "bench": "npm run build && node --test bench/parse.bench.mjs bench/search.bench.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
     "prepack": "npm run build",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm run test:coverage && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run test:coverage && npm run build && npm audit --omit=dev --audit-level=high"
   },
   "keywords": [
     "mcp",
