@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 export const USER_AGENT =
   process.env.CR_ACADEMIC_USER_AGENT ||
-  "mcp-server-cr-academic/0.3.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)";
+  "mcp-server-cr-academic/0.4.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)";
 export const CACHE_TTL_SECONDS = parseInt(process.env.CACHE_TTL || "86400", 10);
 export const MAX_HARVEST_PAGES = parseInt(process.env.MAX_HARVEST_PAGES || "300", 10);
 export const REQUEST_TIMEOUT_S = 20.0;
