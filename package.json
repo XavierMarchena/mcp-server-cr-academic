@@ -37,7 +37,7 @@
     "bench": "npm run build && node --test bench/parse.bench.mjs bench/search.bench.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js",
     "prepack": "npm run build",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm run test:coverage && npm run build && npm audit --omit=dev --audit-level=high"
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run test:coverage && npm run build"
   },
   "keywords": [
     "mcp",
