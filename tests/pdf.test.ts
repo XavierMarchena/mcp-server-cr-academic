@@ -89,13 +89,13 @@ describe("downloadPdf", () => {
   it("saves the PDF of a record and reports its path and checksum", async () => {
     stubRepository();
     const r = await downloadPdf(ucr, "123456789/28901", dir);
-    expect(r.file_name).toBe("UCR_123456789_28901.pdf");
-    expect(r.path).toBe(join(dir, "UCR_123456789_28901.pdf"));
+    expect(r.file_name).toBe("tesis_de_prueba_123456789_28901.pdf");
+    expect(r.path).toBe(join(dir, "tesis_de_prueba_123456789_28901.pdf"));
     expect(r.bytes).toBe(PDF.length);
     expect(r.title).toBe("Tesis de prueba");
     expect(r.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(Buffer.from(await readFile(r.path))).toEqual(PDF);
-    expect(await readdir(dir)).toEqual(["UCR_123456789_28901.pdf"]);
+    expect(await readdir(dir)).toEqual(["tesis_de_prueba_123456789_28901.pdf"]);
   });
 
   it("looks the item up through the repository REST API", async () => {
@@ -170,13 +170,13 @@ describe("downloadPdf", () => {
   it("saves a one-page document that has no extractable text", async () => {
     stubRepository({ content: makePdf([""]) });
     const r = await downloadPdf(ucr, "123456789/28901", dir);
-    expect(r.file_name).toBe("UCR_123456789_28901.pdf");
+    expect(r.file_name).toBe("tesis_de_prueba_123456789_28901.pdf");
   });
 
   it("saves a one-page document that has a lot of text, even with a URL in it", async () => {
     stubRepository({ content: makePdf(["Resumen. " + "La investigación analiza ecosistemas tropicales. ".repeat(12) + "https://example.org/fuente"]) });
     const r = await downloadPdf(ucr, "123456789/28901", dir);
-    expect(r.file_name).toBe("UCR_123456789_28901.pdf");
+    expect(r.file_name).toBe("tesis_de_prueba_123456789_28901.pdf");
   });
 
   it("rejoins a linked address that the PDF wraps onto the next line", async () => {
@@ -270,7 +270,7 @@ describe("resolving a link-only record", () => {
     const r = await downloadPdf(ucr, SELF, dir, () => [{ repo: REPOSITORIES.CONARE, handle: "20.500.12337/9" }]);
     expect(r.via).toBe("repository");
     expect(r.source_url).toBe("https://repositorio.conare.ac.cr/c/copy");
-    expect(r.file_name).toBe("UCR_123456789_1.pdf");
+    expect(r.file_name).toBe("estudio_de_prueba_sobre_biodiversidad_tropical_123456789_1.pdf");
     expect(Buffer.from(await readFile(r.path))).toEqual(copy);
   });
 
@@ -507,6 +507,17 @@ describe("resolveOutputDir", () => {
   });
 });
 
+describe("file name collisions", () => {
+  it("keeps the first copy and writes a numbered second copy", async () => {
+    stubRepository();
+    const first = await downloadPdf(ucr, "123456789/28901", dir);
+    const second = await downloadPdf(ucr, "123456789/28901", dir);
+    expect(first.file_name).toBe("tesis_de_prueba_123456789_28901.pdf");
+    expect(second.file_name).toBe("tesis_de_prueba_123456789_28901_2.pdf");
+    expect(await readdir(dir)).toEqual(expect.arrayContaining([first.file_name, second.file_name]));
+  });
+});
+
 describe("network retries", () => {
   it("retries a dropped connection and completes the download", async () => {
     const real = stubRepository();
@@ -561,6 +572,26 @@ describe("helpers", () => {
 
   it("builds a safe file name from the repository and handle", () => {
     expect(fileNameFor("CONARE", "20.500.12337/11841")).toBe("CONARE_20.500.12337_11841.pdf");
+  });
+
+  it("names a file after the lowercase, accent-free title followed by the handle", () => {
+    expect(fileNameFor("CONARE", "20.500.12337/11841", "Análisis de contexto del PLANES 2026-2030")).toBe(
+      "analisis_de_contexto_del_planes_2026-2030_20.500.12337_11841.pdf",
+    );
+  });
+
+  it("falls back to the repository and handle when the title is empty", () => {
+    expect(fileNameFor("CONARE", "20.500.12337/11841", "   ")).toBe("CONARE_20.500.12337_11841.pdf");
+    expect(fileNameFor("CONARE", "20.500.12337/11841", "¿¡?!")).toBe("CONARE_20.500.12337_11841.pdf");
+  });
+
+  it("caps the title slug at 80 characters and cuts at a word boundary", () => {
+    const title = "palabra ".repeat(20);
+    const name = fileNameFor("UCR", "123/4", title);
+    const slug = name.slice(0, name.indexOf("_123_4"));
+    expect(slug.length).toBeLessThanOrEqual(80);
+    expect(slug.endsWith("_")).toBe(false);
+    expect(name.endsWith("_123_4.pdf")).toBe(true);
   });
 
   it("maps OAI endpoints to their REST API base", () => {

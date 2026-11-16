@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const USER_AGENT =
@@ -7,7 +6,9 @@ export const USER_AGENT =
 export const CACHE_TTL_SECONDS = parseInt(process.env.CACHE_TTL || "86400", 10);
 export const MAX_HARVEST_PAGES = parseInt(process.env.MAX_HARVEST_PAGES || "300", 10);
 export const REQUEST_TIMEOUT_S = 20.0;
-export const DOWNLOAD_DIR = process.env.CR_ACADEMIC_DOWNLOAD_DIR || join(homedir(), "cr-academic-downloads");
+export const DOWNLOAD_DIR = process.env.CR_ACADEMIC_DOWNLOAD_DIR || join(process.cwd(), "cr-academic-downloads");
+/** Longest title slug used in a downloaded file name; the handle is appended after it. */
+export const MAX_FILENAME_SLUG = 80;
 export const DOWNLOAD_TIMEOUT_S = 120.0;
 export const MAX_PDF_BYTES = 100 * 1024 * 1024;
 /** Pause before the first retry of a download request; doubles on each further attempt. Tests set it to 0. */

@@ -6,7 +6,8 @@ All notable changes to this project are documented here. This project follows [S
 
 ### Changed
 
-- (placeholder for next release)
+- `download_pdf` saves into `./cr-academic-downloads/{REPO}/` (the working directory) instead of `~/cr-academic-downloads`. Set `CR_ACADEMIC_DOWNLOAD_DIR` to keep the previous location.
+- Downloaded files are named after the record title in lowercase (title part capped at 80 characters), followed by the handle, for example `analisis_de_contexto_del_planes_2026-2030_20.500.12337_11841.pdf`. A name that is already taken gets a numbered suffix instead of being overwritten.
 
 ## 0.3.0
 
