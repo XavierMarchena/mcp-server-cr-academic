@@ -209,12 +209,12 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
         "When the linked address is a web page, the assets it offers are followed too: documents it links to, a Tableau dashboard render, or a figure from a plain article. " +
         "Failures carry a specific code (link_only, stale_link, web_article_only, blocked_by_captcha, external_login_required) plus external_url, " +
         "so a stale or protected link can be distinguished from a record the repository never held a file for. " +
-        "Files are saved in the configured download folder, or in output_dir inside it.",
+        "Files are saved in a subfolder named after the repository (for example cr-academic-downloads/UCR), or in output_dir inside the download folder. File names come from the record title plus the handle.",
       inputSchema: {
         institution: z.string().min(1).describe("Repository code, e.g. \"UCR\" or \"CONARE\"."),
         handle: z.string().min(1).describe("Handle of the record, e.g. \"20.500.14951/3427\" or its URL."),
         output_dir: z.string().min(1).optional().describe(
-          "Subfolder of the download folder to save into, e.g. \"tesis/UCR\". Must stay inside the download folder. Defaults to the download folder itself."
+          "Subfolder of the download folder to save into, e.g. \"tesis/UCR\". Must stay inside the download folder. Defaults to a subfolder named after the repository, e.g. \"UCR\"."
         ),
       },
       outputSchema: {
@@ -240,7 +240,7 @@ export function createServer(options: { warm?: boolean; downloadDir?: string } =
         if (repo.disabledReason) {
           throw new DownloadError("not_configured", `${repo.code} is disabled: ${repo.disabledReason}`);
         }
-        const dir = await resolveOutputDir(downloadRoot, args.output_dir);
+        const dir = await resolveOutputDir(downloadRoot, args.output_dir ?? repo.code);
         const result = await withDownloadSlot(() => downloadPdf(repo, normalizeHandle(args.handle), dir, findAlternatives));
         const structuredContent = { status: "ok" as const, ...result };
         return {

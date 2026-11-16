@@ -38,7 +38,9 @@ Downloads the PDF of a record into a local folder and returns the saved path, si
 | --- | --- | --- |
 | `institution` | string, required | Enabled repository code, for example `"UCR"`. |
 | `handle` | string, required | Handle such as `20.500.14951/3427`, or its URL. |
-| `output_dir` | string, optional | Subfolder of the download folder, for example `"tesis/UCR"`. Must stay inside the download folder. Defaults to the folder itself. |
+| `output_dir` | string, optional | Subfolder of the download folder, for example `"tesis/UCR"`. Must stay inside the download folder. Defaults to a subfolder named after the repository, for example `cr-academic-downloads/UCR`. |
+
+Files are named after the record title, in lowercase and without accents, followed by the handle: `analisis_de_contexto_del_planes_2026-2030_20.500.12337_11841.pdf`. The title part is capped at 80 characters. If the record has no usable title, the name is `{REPO}_{handle}.pdf`. If a file with the same name already exists, the new copy gets a numbered suffix (`_2`, `_3`, ...) instead of overwriting it.
 
 Only enabled repositories are supported (BCCR, CONARE, UCR, UNA, TEC; UNED is disabled, see [Repositories](#repositories)). The tool reads the item through the repository's REST API, so it does not depend on search results and works for any handle the repository knows. It downloads only files the repository serves publicly, and it never bypasses logins.
 
@@ -113,7 +115,9 @@ Set these environment variables in your client's `env` or `environment` block. A
 | `CACHE_TTL` | `86400` | Seconds to keep harvested records in memory. |
 | `MAX_HARVEST_PAGES` | `300` | Maximum OAI-PMH pages per repository per harvest (100 records per page). |
 | `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.3.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
-| `CR_ACADEMIC_DOWNLOAD_DIR` | `~/cr-academic-downloads` | Root folder for `download_pdf`. Clients can choose only a subfolder with `output_dir`; paths that resolve outside this folder, including through links, are refused. |
+| `CR_ACADEMIC_DOWNLOAD_DIR` | `./cr-academic-downloads` (the working directory where the server starts) | Root folder for `download_pdf`. Clients can choose only a subfolder with `output_dir`; paths that resolve outside this folder, including through links, are refused. |
+
+Earlier versions saved downloads to `~/cr-academic-downloads`. Files already there are not moved; set `CR_ACADEMIC_DOWNLOAD_DIR` to that path to keep using it.
 | `CR_ACADEMIC_BROWSER` | unset | Optional headless browser for link-only records that sit behind a JavaScript challenge. Set to `playwright` or `puppeteer` to enable it; the package must be installed separately, so the default install stays dependency-free. Used only as a last resort. |
 
 Harvested records are cached in memory until `CACHE_TTL` expires.

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import { browserPdf, browserRequested } from "./browser.js";
-import { DOWNLOAD_TIMEOUT_S, MAX_API_BYTES, MAX_PDF_BYTES, MAX_PDF_PAGES, PDF_PARSE_TIMEOUT_MS, REQUEST_TIMEOUT_S, RETRY_BASE_MS, USER_AGENT, restBase, type Repository } from "./config.js";
+import { DOWNLOAD_TIMEOUT_S, MAX_API_BYTES, MAX_FILENAME_SLUG, MAX_PDF_BYTES, MAX_PDF_PAGES, PDF_PARSE_TIMEOUT_MS, REQUEST_TIMEOUT_S, RETRY_BASE_MS, USER_AGENT, restBase, type Repository } from "./config.js";
 import { decodeEntities, fragmentOf, isBotWall, isOjsDownloadUrl, looksLikeHtml, minePage, searchTerms, withOjsDownload } from "./html.js";
 import { imageToPdf, probeImage } from "./imagepdf.js";
 import { safeFetch, UnsafeUrlError, withHostLimit } from "./netguard.js";
@@ -172,8 +173,40 @@ export async function resolveOutputDir(root: string, requested?: string): Promis
   return target;
 }
 
-export function fileNameFor(repo: string, handle: string): string {
-  return `${repo}_${handle.replace(/[^\w.-]+/g, "_")}.pdf`;
+function safeHandle(handle: string): string {
+  return handle.replace(/[^\w.-]+/g, "_");
+}
+
+/** Lowercase, ASCII, at most MAX_FILENAME_SLUG characters, cut at a word boundary when possible. */
+function titleSlug(title: string): string {
+  const plain = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (plain.length <= MAX_FILENAME_SLUG) return plain;
+  const cut = plain.slice(0, MAX_FILENAME_SLUG);
+  const lastBreak = cut.lastIndexOf("_");
+  return (lastBreak > MAX_FILENAME_SLUG / 2 ? cut.slice(0, lastBreak) : cut).replace(/_+$/, "");
+}
+
+/** Adds `_2`, `_3`, ... before the extension when the name is already taken in `dir`. */
+function uniqueFileName(dir: string, fileName: string): string {
+  if (!existsSync(join(dir, fileName))) return fileName;
+  const base = fileName.slice(0, -".pdf".length);
+  for (let n = 2; ; n++) {
+    const candidate = `${base}_${n}.pdf`;
+    if (!existsSync(join(dir, candidate))) return candidate;
+  }
+}
+
+/** `{title slug}_{handle}.pdf` when the record has a title, otherwise `{REPO}_{handle}.pdf`. */
+export function fileNameFor(repo: string, handle: string, title?: string): string {
+  const slug = title ? titleSlug(title) : "";
+  if (!slug) return `${repo}_${safeHandle(handle)}.pdf`;
+  return `${slug}_${safeHandle(handle)}.pdf`;
 }
 
 const RETRY_ATTEMPTS = 5;
@@ -732,7 +765,7 @@ export async function downloadPdf(
     via = resolved.via;
   }
 
-  const fileName = fileNameFor(repo.code, handle);
+  const fileName = uniqueFileName(dir, fileNameFor(repo.code, handle, record.title));
   const path = join(dir, fileName);
   const partial = join(dir, `.${fileName}.${process.pid}.${Date.now()}.part`);
   try {

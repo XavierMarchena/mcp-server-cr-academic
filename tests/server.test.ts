@@ -258,7 +258,7 @@ describe("server tools", () => {
       expect(result.isError).toBeFalsy();
       const payload = JSON.parse(text(result));
       expect(payload.status).toBe("ok");
-      expect(payload.path).toBe(join(dir, "CONARE_20.500.14951_3427.pdf"));
+      expect(payload.path).toBe(join(dir, "CONARE", "tesis_20.500.14951_3427.pdf"));
       expect(payload.bytes).toBe(pdf.length);
       expect(Buffer.from(await readFile(payload.path))).toEqual(pdf);
     } finally {
@@ -298,7 +298,7 @@ describe("server tools", () => {
         arguments: { institution: "CONARE", handle: "20.500.14951/3427", output_dir: "tesis/CONARE" },
       });
       const payload = JSON.parse(text(result));
-      expect(payload.path).toBe(join(dir, "tesis", "CONARE", "CONARE_20.500.14951_3427.pdf"));
+      expect(payload.path).toBe(join(dir, "tesis", "CONARE", "tesis_20.500.14951_3427.pdf"));
       expect(Buffer.from(await readFile(payload.path))).toEqual(pdf);
     } finally {
       await rm(dir, { recursive: true, force: true });
