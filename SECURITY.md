@@ -6,7 +6,7 @@ Solo la última versión publicada en npm recibe correcciones de seguridad.
 
 ## Cómo reportar una vulnerabilidad
 
-No abras un issue público. Envía el reporte a **xmarchena.xm@gmail.com** con:
+No abras un issue público. Usa el [reporte privado de vulnerabilidades de GitHub](https://github.com/XavierMarchena/mcp-server-cr-academic/security/advisories/new) con:
 
 - la versión afectada y tu entorno (sistema operativo, versión de Node);
 - los pasos para reproducirla y, si es posible, una prueba mínima;

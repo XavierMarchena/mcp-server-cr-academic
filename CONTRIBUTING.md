@@ -23,4 +23,4 @@ npm run typecheck    # TypeScript without emitting files
 
 ## Security
 
-Report vulnerabilities privately to xmarchena.xm@gmail.com. See `SECURITY.md`.
+Report vulnerabilities privately through [GitHub private vulnerability reporting](https://github.com/XavierMarchena/mcp-server-cr-academic/security/advisories/new). See `SECURITY.md`.
