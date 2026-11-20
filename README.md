@@ -114,7 +114,7 @@ Set these environment variables in your client's `env` or `environment` block. A
 | --- | --- | --- |
 | `CACHE_TTL` | `86400` | Seconds to keep harvested records in memory. |
 | `MAX_HARVEST_PAGES` | `300` | Maximum OAI-PMH pages per repository per harvest (100 records per page). |
-| `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.4.0 (+https://github.com/XavierMarchena/mcp-server-cr-academic)` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
+| `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.4.1` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
 | `CR_ACADEMIC_DOWNLOAD_DIR` | `./cr-academic-downloads` (the working directory where the server starts) | Root folder for `download_pdf`. Clients can choose only a subfolder with `output_dir`; paths that resolve outside this folder, including through links, are refused. |
 
 Earlier versions saved downloads to `~/cr-academic-downloads`. Files already there are not moved; set `CR_ACADEMIC_DOWNLOAD_DIR` to that path to keep using it.

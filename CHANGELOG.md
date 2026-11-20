@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.4.1
+
+### Changed
+
+- The npm package no longer declares a `repository` field, so the npm page no longer links to the source repository. The User-Agent sent to repository servers no longer includes a GitHub URL.
+
+### Security
+
+- Vulnerability reports go through GitHub private vulnerability reporting instead of a personal email address.
+
 ## 0.4.0
 
 ### Changed
