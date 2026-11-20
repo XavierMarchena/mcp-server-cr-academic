@@ -28,4 +28,4 @@ jobs:
       - run: npm pack --dry-run
       # Trusted Publishing (OIDC): no long-lived NPM_TOKEN. Requires the package to exist on npm
       # and a trusted publisher configured on npmjs.com for this repo/workflow. See README.
-      - run: npm publish --access public --provenance
+      - run: npm publish --access public

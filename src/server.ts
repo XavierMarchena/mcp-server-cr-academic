@@ -8,7 +8,7 @@ import { searchRecords } from "./search.js";
 import { STYLES, format_citation } from "./citations.js";
 import { DownloadError, downloadPdf, extractDoi, recordFiles, resolveOutputDir, type Alternative, type RecordFiles } from "./pdf.js";
 
-export const SERVER_VERSION = "0.4.0";
+export const SERVER_VERSION = "0.4.1";
 
 const MAX_FILE_CACHE_ENTRIES = 5000;
 const MAX_CONCURRENT_DOWNLOADS = 2;
