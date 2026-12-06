@@ -54,7 +54,7 @@
   "license": "MIT",
   "mcpName": "io.github.XavierMarchena/mcp-server-cr-academic",
   "overrides": {
-    "minimatch": "^11.0.8"
+    "minimatch": "^11.0.10"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
