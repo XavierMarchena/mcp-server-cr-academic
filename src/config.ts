@@ -4,6 +4,8 @@ export const USER_AGENT =
   process.env.CR_ACADEMIC_USER_AGENT ||
   "mcp-server-cr-academic/0.4.1";
 export const CACHE_TTL_SECONDS = parseInt(process.env.CACHE_TTL || "86400", 10);
+/** How long a failed harvest is remembered before the repository is tried again, in seconds (0 disables). */
+export const HARVEST_FAILURE_TTL_SECONDS = parseInt(process.env.CR_ACADEMIC_FAILURE_CACHE_TTL || "600", 10);
 export const MAX_HARVEST_PAGES = parseInt(process.env.MAX_HARVEST_PAGES || "300", 10);
 export const REQUEST_TIMEOUT_S = 20.0;
 export const DOWNLOAD_DIR = process.env.CR_ACADEMIC_DOWNLOAD_DIR || join(process.cwd(), "cr-academic-downloads");

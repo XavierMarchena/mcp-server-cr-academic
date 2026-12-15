@@ -406,4 +406,134 @@ describe("server tools", () => {
     expect(result.isError).toBe(true);
     expect(text(result)).toContain("Run search_academic_publications first");
   });
+
+  const KIMUK_SUMMARY = {
+    id: "RUNA_abc123",
+    title: "Administración pública municipal",
+    authors: {
+      primary: { "Monge Gutiérrez, María José": { role: ["author"] } },
+      secondary: { "Garbanzo Núñez, Jose Antonio": { role: ["author"] } },
+      corporate: [],
+    },
+    subjects: [["ADMINISTRACIÓN PÚBLICA"]],
+    languages: ["spa"],
+    formats: [],
+    urls: [{ url: "http://hdl.handle.net/11056/22977", desc: "http://hdl.handle.net/11056/22977" }],
+  };
+  const KIMUK_ENDNOTE = `%0 Book
+%A Monge Gutiérrez, María José
+%D 2022
+%G spa
+%T Administración pública municipal
+%U http://hdl.handle.net/11056/22977
+%X Resumen de prueba del fallback.
+`;
+
+  function stubUnaDownKimukUp() {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname === "repositorio.una.ac.cr") return new Response(OAI_ERROR, { status: 200 });
+      if (url.hostname === "kimuk.conare.ac.cr" && url.pathname === "/api/v1/search") {
+        return new Response(JSON.stringify({ resultCount: 1, records: [KIMUK_SUMMARY] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.hostname === "kimuk.conare.ac.cr" && url.pathname.startsWith("/Record/")) {
+        return new Response(KIMUK_ENDNOTE, { status: 200, headers: { "Content-Type": "text/plain" } });
+      }
+      return new Response("unexpected", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function callsTo(fetchMock: { mock: { calls: unknown[][] } }, host: string): unknown[][] {
+    return fetchMock.mock.calls.filter(([url]) => {
+      try { return new URL(String(url)).hostname === host; } catch { return false; }
+    });
+  }
+
+  it("falls back to Kimuk for UNA when the direct harvest fails", async () => {
+    const fetchMock = stubUnaDownKimukUp();
+    const client = await connect();
+    const result = await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "administracion publica", institutions: ["UNA"], date_from: 2020, date_to: 2026, max_results: 5 },
+    });
+    const payload = JSON.parse(text(result));
+    expect(payload.sources.UNA.status).toBe("aggregator_fallback: kimuk (stale, index ends 2024)");
+    expect(payload.total_matches).toBe(1);
+    expect(payload.results[0]).toMatchObject({
+      handle: "11056/22977",
+      year: 2022,
+      has_pdf: null,
+      access: "metadata_only",
+      external_url: "https://hdl.handle.net/11056/22977",
+      aggregator: "kimuk",
+    });
+    expect(payload.results[0].abstract).toContain("Resumen de prueba del fallback");
+    const kimukSearch = callsTo(fetchMock, "kimuk.conare.ac.cr").map(([u]) => new URL(String(u))).find(u => u.pathname === "/api/v1/search")!;
+    expect(kimukSearch.searchParams.getAll("filter[]")).toEqual([
+      'reponame_str:"Repositorio UNA"',
+      "publishDate:[2020 TO 2026]",
+    ]);
+    // The blocked UNA host is contacted only for the failed harvest, not for has_pdf checks.
+    expect(callsTo(fetchMock, "repositorio.una.ac.cr")).toHaveLength(1);
+
+    const citation = await client.callTool({
+      name: "format_citation",
+      arguments: { handle: "11056/22977", style: "APA7", institution: "UNA" },
+    });
+    expect(citation.isError).toBeFalsy();
+    expect(text(citation)).toBe(
+      "Monge Gutiérrez, M. J., & Garbanzo Núñez, J. A. (2022). *Administración pública municipal*. Universidad Nacional. https://hdl.handle.net/11056/22977"
+    );
+
+    const download = await client.callTool({
+      name: "download_pdf",
+      arguments: { institution: "UNA", handle: "11056/22977" },
+    });
+    expect(download.isError).toBe(true);
+    expect(JSON.parse(text(download))).toMatchObject({
+      status: "error",
+      code: "metadata_only",
+      external_url: "https://hdl.handle.net/11056/22977",
+    });
+    expect(callsTo(fetchMock, "repositorio.una.ac.cr")).toHaveLength(1);
+  });
+
+  it("does not use the Kimuk fallback when the UNA harvest succeeds", async () => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname === "kimuk.conare.ac.cr") return new Response("must not be called", { status: 200 });
+      return new Response(OAI_RECORD, { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = await connect();
+    const result = await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "prueba", institutions: ["UNA"] },
+    });
+    const payload = JSON.parse(text(result));
+    expect(payload.sources.UNA.status).toBe("ok");
+    expect(payload.total_matches).toBe(1);
+    expect(callsTo(fetchMock, "kimuk.conare.ac.cr")).toHaveLength(0);
+  });
+
+  it("reports the direct UNA error when the Kimuk fallback also fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname === "kimuk.conare.ac.cr") return new Response("<html>Request Rejected</html>", { status: 200 });
+      return new Response(OAI_ERROR, { status: 200 });
+    }));
+    const client = await connect();
+    const result = await client.callTool({
+      name: "search_academic_publications",
+      arguments: { query: "administracion publica", institutions: ["UNA"] },
+    });
+    const payload = JSON.parse(text(result));
+    expect(result.isError).toBeFalsy();
+    expect(payload.total_matches).toBe(0);
+    expect(payload.sources.UNA.status).toContain("error: OAI-PMH error badArgument");
+    expect(payload.sources.UNA.status).toContain("aggregator_fallback: kimuk failed: Kímuk search returned invalid JSON");
+    expect(payload.sources.UNA.records_scanned).toBe(0);
+  });
 });

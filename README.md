@@ -16,9 +16,9 @@ Searches harvested records. Every word in `query` must appear in the title, crea
 | `date_to` | integer | Latest publication year, inclusive. |
 | `max_results` | integer, 1–20 | Defaults to 10. |
 
-Matching uses the words that remain after dropping common Spanish and English stopwords, and document-type words such as "tesis" or "artículo". For example, "La tesis de Paola Aguero con el acta de los nublados" searches for `paola`, `aguero`, `acta`, and `nublados`. Every remaining word must match. The response includes `terms`, which lists the words used, and `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, `disabled` (see [Repositories](#repositories)), or failed with an error.
+Matching uses the words that remain after dropping common Spanish and English stopwords, and document-type words such as "tesis" or "artículo". For example, "La tesis de Paola Aguero con el acta de los nublados" searches for `paola`, `aguero`, `acta`, and `nublados`. Every remaining word must match. The response includes `terms`, which lists the words used, and `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, `disabled` (see [Repositories](#repositories)), failed with an error, or — for UNA only — served by the Kímuk aggregator fallback (`aggregator_fallback: ...`, see [Repositories](#repositories)).
 
-Each result carries `has_pdf` (`true`, `false`, or `null` when the repository could not be checked). Records the repository holds as metadata only also carry `access: "metadata_only"` and `external_url`, pointing at the institutional login where the full text lives. For CONARE, `has_pdf: true` can still be a link-only file; `download_pdf` reports that case.
+Each result carries `has_pdf` (`true`, `false`, or `null` when the repository could not be checked). Records the repository holds as metadata only also carry `access: "metadata_only"` and `external_url`, pointing at the institutional login where the full text lives. UNA results served by the Kímuk fallback also carry `access: "metadata_only"`, `external_url` (the UNA handle), and `aggregator: "kimuk"`, with `has_pdf: null` because the UNA file check is skipped. For CONARE, `has_pdf: true` can still be a link-only file; `download_pdf` reports that case.
 
 ### `format_citation`
 
@@ -79,6 +79,7 @@ The result's `via` field says which route produced the file, and `source_url` gi
 | `too_large` | The file is larger than 100 MiB. |
 | `invalid_pdf` | The file does not start with a PDF header. |
 | `not_configured` | The repository is disabled or has no REST endpoint. The message gives the reason. |
+| `metadata_only` | The record was served by the Kímuk aggregator fallback for UNA while UNA is unreachable, so its file (served by `repositorio.una.ac.cr`) cannot be fetched. Nothing is saved; `external_url` is the UNA handle. This applies to records returned by an earlier fallback search in the same server process. |
 
 ## Repositories
 
@@ -87,7 +88,7 @@ The result's `via` field says which route produced the file, and `source_url` gi
 | `CONARE` | Consejo Nacional de Rectores | Searchable |
 | `UCR` | Universidad de Costa Rica (Repositorio SIBDI-UCR, including former Kérwá items) | Searchable |
 | `BCCR` | Banco Central de Costa Rica (read through its REST API; its OAI-PMH endpoint returns HTTP 500) | Searchable |
-| `UNA` | Universidad Nacional (Repositorio Académico Institucional, OAI-PMH) | Searchable, slow first harvest (about 5 minutes for about 14,000 records) |
+| `UNA` | Universidad Nacional (Repositorio Académico Institucional, OAI-PMH) | **Temporarily unreachable** — its WAF resets/rejects HTTPS requests (diagnosed 2026-12-14; see below) |
 | `TEC` | Instituto Tecnológico de Costa Rica (RepositorioTEC, OAI-PMH) | Searchable |
 | `UNED` | Universidad Estatal a Distancia | **Disabled** (see below) |
 
@@ -102,9 +103,39 @@ While it is disabled:
 
 To re-enable it, check that `https://repositorio.uned.ac.cr/server/api/discover/search/objects` answers over HTTPS, then set `verified: true` and remove `disabledReason` for UNED in `src/config.ts`, and run `npm test`. Aggregators such as Kímuk or LA Referencia hold UNED metadata but not its files, so they are not a substitute for downloads.
 
+### UNA is unreachable
+
+The UNA repository (`repositorio.una.ac.cr`, configured in `src/config.ts`) currently refuses almost every HTTPS request before returning data. It is **not** disabled in the configuration: searches still attempt it and report the failure per repository, but no UNA records can be harvested and no UNA files can be downloaded until the host accepts requests again. Other repositories are unaffected.
+
+Diagnosed on 2026-12-14:
+
+- DNS resolves (`repositorio.una.ac.cr` → `45.162.205.108`) and the TLS handshake completes, but reading the response fails with `ECONNRESET` (Node reports `fetch failed`, cause `ECONNRESET` on `read`, usually after about 0.1 s, occasionally after 10–12 s). This happens for `/`, `/server/oai/request`, and `/server/api/...` alike, from Node, curl, Chromium (`ERR_CONNECTION_RESET`), and an independent fetcher — so it is not specific to an endpoint, a User-Agent, or our HTTP client. Port 80 answers with a redirect to HTTPS.
+- Occasionally the host instead returns the same 28,115-byte HTML page for `/`, `/server/api/...`, and `/server/oai/request` alike, where XML/JSON is expected. Responses captured from this host include UNA CGT's WAF rejection page ("Request Rejected … `BOT-CGT-<10743093463820142518>`"), and handle URLs (`hdl.handle.net/11056/...`) redirect to the same blocked host and return that rejection.
+- UNA harvests were always fragile (a full OAI harvest takes about 5 minutes for about 14,000 records, and the host reset connections during long harvests; see the changelog), but the current state is near-total refusal rather than occasional drops.
+
+While UNA is unreachable:
+
+- `search_academic_publications` cannot harvest UNA directly. When the Kímuk fallback below succeeds, `sources.UNA.status` is `aggregator_fallback: kimuk (stale, index ends 2024)` and UNA metadata is served by Kímuk instead. When the fallback also fails, `sources.UNA.status` keeps the direct error (`error: fetch failed`, `records_scanned: 0`) and appends `aggregator_fallback: kimuk failed: <reason>`. The underlying direct cause (`ECONNRESET`) is not surfaced by the server (see below).
+- `download_pdf` for UNA handles cannot succeed, because the files are served by the same host; handles returned by a fallback search are answered with the `metadata_only` code without contacting UNA.
+- Known weaknesses on our side, to fix regardless of UNA: fetch errors lose their cause (`ECONNRESET` is reported only as `fetch failed`), harvests are all-or-nothing (a failure on a late OAI page discards earlier pages), and an HTML/WAF response is not validated against the expected XML/JSON, so a block page could be mistaken for an empty successful harvest. Failed harvests are remembered briefly (`CR_ACADEMIC_FAILURE_CACHE_TTL`, default 600 seconds) before the repository is tried again, so repeated searches do not re-run the retry delays.
+
+To restore UNA, the durable fix is on UNA's side: ask UNA/CGT (`cienciaabierta@una.ac.cr`) to allowlist the deployment's egress IP and a contact-bearing `CR_ACADEMIC_USER_AGENT`, or to exempt `/server/oai/request` and `/server/api` from bot rules, quoting the `BOT-CGT-...` ID above. To verify a fix, check that `https://repositorio.una.ac.cr/server/oai/request?verb=Identify` returns OAI-PMH XML and `https://repositorio.una.ac.cr/server/api/discover/search/objects?query=*&dsoType=item&size=1&page=0` returns JSON, then run a UNA-only search (`institutions: ["UNA"]`) and confirm `records_scanned` is in the five figures, and download one UNA PDF. UNA does not need a configuration change to come back, since it is still marked verified; if its REST endpoint proves more reliable than OAI once reachable, switch its `harvest` type to `dspace` as was done for BCCR.
+
+#### Metadata fallback through aggregators (explored and implemented 2026-12-14)
+
+As an interim measure, UNA metadata is served from an aggregator instead of the blocked host when the direct harvest fails. Downloads cannot use this route: every copy still lives behind the same host above.
+
+**Kímuk (CONARE) — viable, but stale.** Kímuk's VuFind API answers unauthenticated JSON at `https://kimuk.conare.ac.cr/api/v1/search` (observed 2026-12-14; no published API terms were found, so confirm support/terms with `kimuk@conare.ac.cr` before relying on it in production). Filtering with `filter[]=reponame_str:"Repositorio UNA"` selects exactly this repository (10,604 records); `instname_str:"Universidad Nacional de Costa Rica"` would also include the separate Portal de Revistas UNA journals and should not be used. For the test query `administracion publica` it returns 136 Repositorio UNA records, 49 of them with `publishDate:[2020 TO 2026]` (2020: 9, 2021: 6, 2022: 10, 2023: 18, 2024: 6). However, its Repositorio UNA index is **frozen in 2024**: a broad query returns 276 records for 2024 and none for 2025–2026, while UCR records in the same index are current through 2026 — so the staleness is UNA-specific (its harvester has presumably been blocked since 2024 too).
+
+Kímuk summary records carry `id` (`RUNA_<hash>`), `title`, `authors` (`primary`/`secondary`), `subjects` (nested arrays), `languages`, and `urls` (the UNA handle, `http://hdl.handle.net/11056/...`) — enough to build a search result, but **no year, abstract, or type**; without enrichment, date filters and citations would degrade (yearless citations become `n.d.`). Pagination works at `limit=100` (107 pages for the full index, about 74 KB per page; `limit=1000` is rejected). Year and abstract are available per record only outside the search API: the record page shows publication date and description, and the EndNote export (`/Record/<id>/Export?style=EndNote`) returns `%D` (year), `%X` (abstract), `%G` (language), and `%U` (handle) — although its author lines (`%A`/`%E`) split authors unreliably, so authors should come from the API. The Dublin Core/MARC/MODS exports are not enabled in Kímuk's theme.
+
+Implementation: an **on-demand fallback**, used only when the direct UNA harvest fails — the search queries Kímuk with the user's terms (`type=AllFields`), the `Repositorio UNA` filter, and a `publishDate` range translated from `date_from`/`date_to`, limited to `max_results`; maps the summaries to records; enriches those hits (at most 20) through the EndNote export for year/abstract (a failed enrichment keeps the summary record); skips the UNA REST `has_pdf` check (it would re-hit the blocked host); and reports `sources.UNA.status: "aggregator_fallback: kimuk (stale, index ends 2024)"` with `records_scanned` set to the number of summaries fetched. Fallback results carry `access: "metadata_only"`, `aggregator: "kimuk"`, and the handle as `external_url`, and `total_matches` includes Kímuk's reported result count for the query. Fallback records are remembered in memory for `format_citation`, and `download_pdf` answers `metadata_only` for them (see the error-code table) instead of contacting UNA. The first search after a UNA failure still pays the direct harvest's retry delays (about a minute); later searches within `CR_ACADEMIC_FAILURE_CACHE_TTL` go straight to Kímuk. Harvesting the whole Kímuk index instead was rejected: its summaries lack year/abstract, so 10,604 records could neither be date-filtered locally nor cited correctly without 10,604 enrichment requests.
+
+**LA Referencia — not a substitute for this repository.** Its VuFind 11 API (`https://buscador.lareferencia.info/api/v1/search`) also answers unauthenticated JSON with the same sparse summary fields. A Costa Rica network filter (`network_name_str:"Costa Rica"`) works, and an institution filter for UNA returns records, but they are Portal de Revistas UNA journal articles (with duplicates), not Repositorio UNA items: a sample DSpace record (`11056/22977`) is absent there (handle search: 0 results). It remains a possible cross-check for UNA journals, which are out of scope for the current `UNA` repository entry.
+
 Each search harvests every record a repository exposes, up to `MAX_HARVEST_PAGES` pages of 100 records. The default covers about 30,000 records per repository. Repositories that reach the limit are marked `truncated` in `sources`.
 
-The server starts harvesting every repository as soon as it launches, so the first search usually finds the cache ready. Harvests run in parallel, and REST-based repositories fetch pages in batches. Repositories sometimes drop connections under load, so each request is retried up to five times with growing pauses. A cold harvest of UNA can still take several minutes, and a search that runs during it waits for the harvest to finish. Later searches use the cache until `CACHE_TTL` expires.
+The server starts harvesting every repository as soon as it launches, so the first search usually finds the cache ready. Harvests run in parallel, and REST-based repositories fetch pages in batches. Repositories sometimes drop connections under load, so each request is retried up to five times with growing pauses. A cold harvest of UNA can still take several minutes, and a search that runs during it waits for the harvest to finish; UNA is currently unreachable, as described above. Later searches use the cache until `CACHE_TTL` expires.
 
 ## Configuration
 
@@ -113,6 +144,7 @@ Set these environment variables in your client's `env` or `environment` block. A
 | Variable | Default | Description |
 | --- | --- | --- |
 | `CACHE_TTL` | `86400` | Seconds to keep harvested records in memory. |
+| `CR_ACADEMIC_FAILURE_CACHE_TTL` | `600` | Seconds to remember a failed harvest and re-report its error without contacting the repository again. `0` disables it. |
 | `MAX_HARVEST_PAGES` | `300` | Maximum OAI-PMH pages per repository per harvest (100 records per page). |
 | `CR_ACADEMIC_USER_AGENT` | `mcp-server-cr-academic/0.4.1` | User-Agent sent to repository servers. Set it to a contact address if you run this heavily. |
 | `CR_ACADEMIC_DOWNLOAD_DIR` | `./cr-academic-downloads` (the working directory where the server starts) | Root folder for `download_pdf`. Clients can choose only a subfolder with `output_dir`; paths that resolve outside this folder, including through links, are refused. |
