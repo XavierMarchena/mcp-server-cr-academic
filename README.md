@@ -2,6 +2,8 @@
 
 An [MCP](https://modelcontextprotocol.io) server that searches Costa Rican academic repositories (theses, articles, and reports harvested over OAI-PMH) and formats citations. It runs over stdio, so it works with opencode, Claude Desktop, Claude Code, Cursor, VS Code, and other MCP clients.
 
+> The diagrams in this README are written in [Mermaid](https://mermaid.js.org) and render on [GitHub](https://github.com/XavierMarchena/mcp-server-cr-academic#readme). npm does not render them, so read this document there.
+
 ## Architecture
 
 ```mermaid
