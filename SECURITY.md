@@ -31,3 +31,18 @@ Out of scope: failures of institutional repositories or third-party sites that t
 - API and page responses have a size limit.
 - Text fields received from repositories are truncated and sanitized before they are returned.
 - The server does not execute remote content. The headless browser is optional and disabled by default.
+
+```mermaid
+flowchart TD
+    A["Outbound URL"] --> B{"http or https, no credentials?"}
+    B -- no --> X["Refused (unsafe_url)"]
+    B -- yes --> C{"Host is an IP literal?"}
+    C -- no --> D["Resolve DNS"]
+    C -- yes --> E{"Every address public?"}
+    D --> E
+    E -- no --> X
+    E -- yes --> F["Send request with redirect set to manual"]
+    F --> G{"Redirect response?"}
+    G -- "yes, within 5 hops" --> A
+    G -- no --> H["Return response, size capped"]
+```

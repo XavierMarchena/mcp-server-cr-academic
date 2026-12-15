@@ -2,6 +2,26 @@
 
 An [MCP](https://modelcontextprotocol.io) server that searches Costa Rican academic repositories (theses, articles, and reports harvested over OAI-PMH) and formats citations. It runs over stdio, so it works with opencode, Claude Desktop, Claude Code, Cursor, VS Code, and other MCP clients.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    client["MCP client<br/>(opencode, Claude, Cursor, VS Code)"] -- "stdio (JSON-RPC)" --> server["server.ts<br/>3 tools"]
+    server --> search["search_academic_publications"]
+    server --> cite["format_citation"]
+    server --> dl["download_pdf"]
+    search --> cache["HarvestCache<br/>memory cache and failure cache"]
+    cache --> oai["OAI-PMH<br/>CONARE, UCR, UNA, TEC"]
+    cache --> dspace["DSpace REST<br/>BCCR"]
+    search -. "only when UNA fails" .-> kimuk["Kímuk<br/>CONARE aggregator"]
+    dl --> pdf["pdf.ts<br/>fallback chain"]
+    oai --> guard["safeFetch<br/>netguard.ts"]
+    dspace --> guard
+    kimuk --> guard
+    pdf --> guard
+    guard --> web["Repositories and<br/>third-party sites"]
+```
+
 ## Tools
 
 ### `search_academic_publications`
@@ -19,6 +39,29 @@ Searches harvested records. Every word in `query` must appear in the title, crea
 Matching uses the words that remain after dropping common Spanish and English stopwords, and document-type words such as "tesis" or "artículo". For example, "La tesis de Paola Aguero con el acta de los nublados" searches for `paola`, `aguero`, `acta`, and `nublados`. Every remaining word must match. The response includes `terms`, which lists the words used, and `sources`, which reports per repository whether the harvest was `ok`, `truncated`, `not_configured`, `disabled` (see [Repositories](#repositories)), failed with an error, or — for UNA only — served by the Kímuk aggregator fallback (`aggregator_fallback: ...`, see [Repositories](#repositories)).
 
 Each result carries `has_pdf` (`true`, `false`, or `null` when the repository could not be checked). Records the repository holds as metadata only also carry `access: "metadata_only"` and `external_url`, pointing at the institutional login where the full text lives. UNA results served by the Kímuk fallback also carry `access: "metadata_only"`, `external_url` (the UNA handle), and `aggregator: "kimuk"`, with `has_pdf: null` because the UNA file check is skipped. For CONARE, `has_pdf: true` can still be a link-only file; `download_pdf` reports that case.
+
+```mermaid
+sequenceDiagram
+    participant C as MCP client
+    participant S as search tool
+    participant H as HarvestCache
+    participant R as Repository
+    participant K as Kímuk (UNA fallback)
+    C->>S: query, institutions, dates
+    S->>H: records for each repository
+    H->>R: harvest on cache miss (with retries)
+    R-->>H: records
+    H-->>S: records, or error for UNA
+    alt UNA harvest failed
+        S->>K: search "Repositorio UNA" with terms and dates
+        K-->>S: summaries
+        S->>K: EndNote export per hit (year, abstract)
+        K-->>S: metadata
+        S-->>C: results with aggregator "kimuk" and access "metadata_only"
+    else harvest succeeded
+        S-->>C: results with has_pdf per record
+    end
+```
 
 ### `format_citation`
 
@@ -69,6 +112,25 @@ When the repository only links to the article, `download_pdf` looks for an open 
 7. As a last resort, when `CR_ACADEMIC_BROWSER` is set and a browser package is installed, a headless rendering of the linked page (`via: "link"`).
 
 A copy counts as the same work when its text contains the DOI, or when most of the record's title words appear in its first two pages. Paywalled and login-protected files are never fetched around, and sites that refuse automated access (such as HTTP 403) are reported as failed attempts.
+
+```mermaid
+flowchart TD
+    A["download_pdf(institution, handle)"] --> B{"Repository enabled?"}
+    B -- no --> E1["not_configured"]
+    B -- yes --> C{"UNA record from the fallback?"}
+    C -- yes --> E2["metadata_only"]
+    C -- no --> D["Read the record through the REST API"]
+    D --> F{"Public PDF file attached?"}
+    F -- "no files or no PDF" --> E3["no_files / no_pdf"]
+    F -- "login required" --> E4["external_login_required"]
+    F -- "PDF is a link only" --> G["Try alternatives in order:<br/>same DOI, linked PDF, OpenAlex,<br/>linked page documents, Tableau, figure, browser"]
+    F -- "PDF attached" --> H["Download (100 MiB cap)"]
+    G -- "same work found" --> H
+    G -- "nothing found" --> E5["link_only"]
+    H --> I{"Starts with %PDF-?"}
+    I -- yes --> OK["Saved atomically to the download folder"]
+    I -- no --> E6["invalid_pdf"]
+```
 
 The result's `via` field says which route produced the file, and `source_url` gives where it came from. Open-access copies may be preprints or other versions of the work, not necessarily the published version.
 
@@ -254,6 +316,21 @@ The server reads text from third-party sites, so it treats every remote address 
 - Text from repositories (titles, abstracts, creators, subjects) is cleaned and truncated before it reaches the client, and `download_pdf` never writes outside `CR_ACADEMIC_DOWNLOAD_DIR`.
 - BibTeX output escapes LaTeX control characters.
 - At most two downloads run at the same time.
+
+```mermaid
+flowchart TD
+    A["Outbound URL"] --> B{"http or https, no credentials?"}
+    B -- no --> X["Refused (unsafe_url)"]
+    B -- yes --> C{"Host is an IP literal?"}
+    C -- no --> D["Resolve DNS"]
+    C -- yes --> E{"Every address public?"}
+    D --> E
+    E -- no --> X
+    E -- yes --> F["Send request with redirect set to manual"]
+    F --> G{"Redirect response?"}
+    G -- "yes, within 5 hops" --> A
+    G -- no --> H["Return response, size capped"]
+```
 
 Known residual risks: a DNS record can change between the check and the connection, and the optional headless browser (`CR_ACADEMIC_BROWSER`) checks only the page it opens, not the sub-resources it loads. Enable it only if you accept that. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
