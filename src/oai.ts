@@ -52,7 +52,7 @@ export function makeRecord(r: Omit<Record, "landing_url" | "search_text">): Reco
   };
 }
 
-const HANDLE_RE = /(?:handle\.net\/|\/handle\/|^)((?:\d{4,}|20\.\d+(?:\.\d+)*)\/[\w.-]+)/;
+export const HANDLE_RE = /(?:handle\.net\/|\/handle\/|^)((?:\d{4,}|20\.\d+(?:\.\d+)*)\/[\w.-]+)/;
 const YEAR_RE = /\b(1[89]\d{2}|20\d{2}|21\d{2})\b/;
 
 export function yearOf(date: string | null): number | null {
@@ -144,7 +144,13 @@ export class OAIClient {
 export class HarvestCache {
   private data = new Map<string, HarvestResult>();
   private pending = new Map<string, Promise<HarvestResult>>();
-  constructor(private harvest: (repo: Repository) => Promise<HarvestResult>, private ttl: number) {}
+  private failures = new Map<string, { at: number; error: unknown }>();
+  constructor(
+    private harvest: (repo: Repository) => Promise<HarvestResult>,
+    private ttl: number,
+    /** Seconds a failed harvest is remembered and re-thrown without contacting the repository again (0 disables). */
+    private failureTtl: number = 0,
+  ) {}
   private fresh(code: string): HarvestResult | undefined {
     const hit = this.data.get(code);
     if (hit && Date.now() / 1000 - hit.fetched_at < this.ttl) return hit;
@@ -156,12 +162,19 @@ export class HarvestCache {
   async get(repo: Repository): Promise<HarvestResult> {
     const hit = this.fresh(repo.code);
     if (hit) return hit;
+    const failure = this.failures.get(repo.code);
+    if (failure && this.failureTtl > 0 && Date.now() / 1000 - failure.at < this.failureTtl) throw failure.error;
     const inFlight = this.pending.get(repo.code);
     if (inFlight) return inFlight;
     const harvest = this.harvest(repo)
       .then(result => {
+        this.failures.delete(repo.code);
         this.data.set(repo.code, result);
         return result;
+      })
+      .catch(error => {
+        this.failures.set(repo.code, { at: Date.now() / 1000, error });
+        throw error;
       })
       .finally(() => this.pending.delete(repo.code));
     this.pending.set(repo.code, harvest);

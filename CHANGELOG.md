@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- Kímuk aggregator fallback for UNA: when UNA's direct harvest fails, `search_academic_publications` serves UNA metadata from Kímuk's VuFind API (`reponame_str:"Repositorio UNA"` filter, terms and date range applied server-side), enriching the returned hits with year/abstract from each record's EndNote export. Results carry `aggregator: "kimuk"`, `access: "metadata_only"`, and the UNA handle as `external_url`; `sources.UNA.status` reports `aggregator_fallback: kimuk (stale, index ends 2024)` because Kímuk's Repositorio UNA index (10,604 records) is frozen in 2024. Fallback records can be cited with `format_citation`; `download_pdf` answers `metadata_only` for them, since the files still live on the unreachable UNA host.
+- Failed harvests are remembered for `CR_ACADEMIC_FAILURE_CACHE_TTL` seconds (default 600) and re-reported without contacting the repository again, so searches against a down repository (notably UNA, whose fallback would otherwise wait out its retry delays on every search) stay fast.
+
+### Documentation
+
+- Document that the UNA repository is currently unreachable: its WAF resets/rejects HTTPS requests (diagnosed 2026-12-14), so no UNA files can be downloaded until UNA/CGT allowlists the harvest. Includes verification steps for restoring it.
+- Record the exploration of aggregator metadata fallbacks for UNA: Kímuk's API carries the Repositorio UNA index but frozen in 2024 and without year/abstract in search summaries; LA Referencia carries UNA journals rather than Repositorio UNA items, so it is not a substitute and is not used.
+
 ## 0.4.1
 
 ### Changed
