@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Security
+
+- The outbound address guard now also refuses IPv6 addresses (6to4 `2002::/16`, NAT64 `64:ff9b::/96`, IPv4-compatible `::/96`) that embed a private or loopback IPv4 address.
+
+### Documentation
+
+- Added `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), a pull request template, and an issue template config that disables blank issues and links to private security reporting.
+- `SECURITY.md` is now in English.
+
 ## 0.5.0
 
 ### Added

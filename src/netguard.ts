@@ -30,6 +30,22 @@ function ipv4Blocked(ip: string): boolean {
   return false;
 }
 
+/** IPv4 address carried inside 6to4 (2002::/16), NAT64 (64:ff9b::/96) or IPv4-compatible (::/96) addresses. */
+function embeddedIPv4(lower: string): string | null {
+  const toIPv4 = (hi: string, lo: string) => {
+    const h = parseInt(hi, 16) || 0;
+    const l = parseInt(lo, 16) || 0;
+    return `${h >> 8}.${h & 255}.${l >> 8}.${l & 255}`;
+  };
+  const groups = lower.split(":");
+  if (groups[0] === "2002" && groups.length >= 3) return toIPv4(groups[1], groups[2]);
+  const tail = lower.match(/([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (!tail) return null;
+  if (lower.startsWith("64:ff9b:")) return toIPv4(tail[1], tail[2]);
+  if (/^::([0-9a-f]{1,4}:)?[0-9a-f]{1,4}$/.test(lower)) return toIPv4(tail[1], tail[2]);
+  return null;
+}
+
 function ipv6Blocked(ip: string): boolean {
   const lower = ip.toLowerCase();
   if (lower === "::" || lower === "::1") return true;
@@ -39,6 +55,8 @@ function ipv6Blocked(ip: string): boolean {
     const [hi, lo] = mapped[1].split(":").map(h => parseInt(h, 16));
     return ipv4Blocked(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
   }
+  const embedded = embeddedIPv4(lower);
+  if (embedded && ipv4Blocked(embedded)) return true;
   const first = parseInt(lower.split(":")[0] || "0", 16);
   if ((first & 0xfe00) === 0xfc00) return true;
   if ((first & 0xffc0) === 0xfe80) return true;

@@ -45,6 +45,8 @@ coverage/
 !CHANGELOG.md
 !SECURITY.md
 !CONTRIBUTING.md
+!CODE_OF_CONDUCT.md
+!.github/PULL_REQUEST_TEMPLATE.md
 
 # Local machine config (contains machine-specific paths)
 opencode.json

@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest. This is a small project; please keep changes focused.
+Thanks for your interest. This is a small project; please keep changes focused. By participating you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development
 

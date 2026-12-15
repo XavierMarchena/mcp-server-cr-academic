@@ -1,33 +1,33 @@
-# Política de seguridad
+# Security Policy
 
-## Versiones soportadas
+## Supported Versions
 
-Solo la última versión publicada en npm recibe correcciones de seguridad.
+Only the latest version published to npm receives security fixes.
 
-## Cómo reportar una vulnerabilidad
+## Reporting a Vulnerability
 
-No abras un issue público. Usa el [reporte privado de vulnerabilidades de GitHub](https://github.com/XavierMarchena/mcp-server-cr-academic/security/advisories/new) con:
+Do not open a public issue. Use [GitHub's private vulnerability reporting](https://github.com/XavierMarchena/mcp-server-cr-academic/security/advisories/new) and include:
 
-- la versión afectada y tu entorno (sistema operativo, versión de Node);
-- los pasos para reproducirla y, si es posible, una prueba mínima;
-- el impacto que consideras.
+- the affected version and your environment (operating system, Node.js version);
+- steps to reproduce it and, if possible, a minimal test case;
+- the impact you expect.
 
-Responderemos en un plazo de 5 días hábiles con una evaluación inicial y, si el reporte es válido, con un plan de corrección.
+We will respond within 5 business days with an initial assessment and, if the report is valid, a remediation plan.
 
-## Alcance
+## Scope
 
-Está en alcance:
+In scope:
 
-- acceso a direcciones internas o de metadatos desde el servidor (SSRF);
-- escritura de archivos fuera de la carpeta de descargas;
-- inyección de contenido en citas o en la salida de las herramientas;
-- consumo excesivo de memoria o de disco provocado por respuestas remotas.
+- access to internal, metadata, or otherwise private addresses from the server (SSRF);
+- writing files outside the download folder;
+- content injection into citations or tool output;
+- excessive memory or disk use caused by remote responses.
 
-Fuera de alcance: fallos de los repositorios institucionales o de sitios de terceros que el servidor consulta.
+Out of scope: failures of institutional repositories or third-party sites that the server queries.
 
-## Diseño de seguridad
+## Security Design
 
-- Toda petición saliente pasa por `safeFetch` (`src/netguard.ts`): solo `http(s)`, sin credenciales en la URL, sin direcciones privadas, de loopback, link-local ni de metadatos, y cada redirección se valida de nuevo.
-- Las respuestas de APIs y de páginas tienen un tope de tamaño.
-- Los campos de texto que llegan de repositorios se truncan y se limpian antes de devolverlos.
-- El servidor no ejecuta contenido remoto. El navegador headless es opcional y está desactivado por defecto.
+- Every outbound request goes through `safeFetch` (`src/netguard.ts`): only `http(s)`, no credentials in the URL, no private, loopback, link-local, or metadata addresses, and every redirect is validated again.
+- API and page responses have a size limit.
+- Text fields received from repositories are truncated and sanitized before they are returned.
+- The server does not execute remote content. The headless browser is optional and disabled by default.
