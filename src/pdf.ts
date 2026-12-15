@@ -22,6 +22,7 @@ export type DownloadErrorCode =
   | "web_article_only"
   | "blocked_by_captcha"
   | "external_login_required"
+  | "metadata_only"
   | "too_large"
   | "invalid_pdf"
   | "upstream_error"
