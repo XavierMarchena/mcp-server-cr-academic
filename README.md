@@ -115,7 +115,7 @@ Diagnosed on 2026-12-14:
 
 While UNA is unreachable:
 
-- `search_academic_publications` cannot harvest UNA directly: the direct failure is reported in `sources.UNA.status` (`error: fetch failed`, `records_scanned: 0`) only when the Kímuk fallback below also fails; when the fallback succeeds the status is `aggregator_fallback: kimuk (stale, index ends 2024)` and UNA metadata is served by Kímuk instead. The underlying direct cause (`ECONNRESET`) is not surfaced by the server (see below).
+- `search_academic_publications` cannot harvest UNA directly. When the Kímuk fallback below succeeds, `sources.UNA.status` is `aggregator_fallback: kimuk (stale, index ends 2024)` and UNA metadata is served by Kímuk instead. When the fallback also fails, `sources.UNA.status` keeps the direct error (`error: fetch failed`, `records_scanned: 0`) and appends `aggregator_fallback: kimuk failed: <reason>`. The underlying direct cause (`ECONNRESET`) is not surfaced by the server (see below).
 - `download_pdf` for UNA handles cannot succeed, because the files are served by the same host; handles returned by a fallback search are answered with the `metadata_only` code without contacting UNA.
 - Known weaknesses on our side, to fix regardless of UNA: fetch errors lose their cause (`ECONNRESET` is reported only as `fetch failed`), harvests are all-or-nothing (a failure on a late OAI page discards earlier pages), and an HTML/WAF response is not validated against the expected XML/JSON, so a block page could be mistaken for an empty successful harvest. Failed harvests are remembered briefly (`CR_ACADEMIC_FAILURE_CACHE_TTL`, default 600 seconds) before the repository is tried again, so repeated searches do not re-run the retry delays.
 
