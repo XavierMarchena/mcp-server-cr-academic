@@ -41,6 +41,7 @@ coverage/
 
 # Miscellaneous
 *.md
+*.txt
 !README.md
 !CHANGELOG.md
 !SECURITY.md
