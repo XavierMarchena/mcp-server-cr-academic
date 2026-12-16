@@ -52,6 +52,14 @@
     "citations"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/XavierMarchena/mcp-server-cr-academic.git"
+  },
+  "homepage": "https://github.com/XavierMarchena/mcp-server-cr-academic#readme",
+  "bugs": {
+    "url": "https://github.com/XavierMarchena/mcp-server-cr-academic/issues"
+  },
   "mcpName": "io.github.XavierMarchena/mcp-server-cr-academic",
   "overrides": {
     "minimatch": "^11.0.8"
