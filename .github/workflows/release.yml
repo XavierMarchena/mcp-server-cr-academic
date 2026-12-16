@@ -31,6 +31,8 @@ jobs:
       - run: npm pack --dry-run
       # Trusted Publishing (OIDC): no long-lived NPM_TOKEN. Requires the package to exist on npm
       # and a trusted publisher configured on npmjs.com for this repo, workflow and environment.
+      # Trusted Publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest && npm --version
       - run: npm publish --access public
 
       # MCP Registry: publish server.json after the npm package is live.
