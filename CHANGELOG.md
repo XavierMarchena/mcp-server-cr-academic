@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## 0.5.2
+
+### Added
+
+- Published to the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.XavierMarchena/mcp-server-cr-academic`. The release workflow publishes `server.json` after the npm package, using GitHub OIDC authentication.
+- `server.json` now uses the 2025-12-11 schema and includes a title, website, repository ID, and `runtimeHint`.
+
+### Changed
+
+- The npm release is gated by the `release` environment, which requires approval from a reviewer. Release tags `v*` are protected from being moved or deleted.
+
 ## 0.5.1
 
 ### Security

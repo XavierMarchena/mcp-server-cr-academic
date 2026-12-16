@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 export const USER_AGENT =
   process.env.CR_ACADEMIC_USER_AGENT ||
-  "mcp-server-cr-academic/0.5.1";
+  "mcp-server-cr-academic/0.5.2";
 export const CACHE_TTL_SECONDS = parseInt(process.env.CACHE_TTL || "86400", 10);
 /** How long a failed harvest is remembered before the repository is tried again, in seconds (0 disables). */
 export const HARVEST_FAILURE_TTL_SECONDS = parseInt(process.env.CR_ACADEMIC_FAILURE_CACHE_TTL || "600", 10);
