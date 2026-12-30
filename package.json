@@ -62,7 +62,7 @@
   },
   "mcpName": "io.github.XavierMarchena/mcp-server-cr-academic",
   "overrides": {
-    "minimatch": "^11.0.8"
+    "minimatch": "^11.0.31"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
